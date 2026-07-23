@@ -1,0 +1,38 @@
+# MVPロードマップ
+
+## M0: 基盤
+
+- [x] Svelte + TypeScript + Tauri v2の雛形
+- [x] Project、Character、Asset、Story、Runtimeのモデル
+- [x] Project Commandと単体テスト
+- [x] エディター画面のモック
+
+## M1: ローカルプロジェクト
+
+- [ ] 新規作成、開く、保存
+- [ ] Project JSONのRust/TypeScript共有スキーマ
+- [ ] アセットのコピー、検証、サムネイル
+- [ ] 自動保存と復旧
+
+## M2: 制作フロー
+
+- [ ] キャラクター編集
+- [ ] シーンと選択肢の編集
+- [ ] Runtimeとプレビュー
+- [ ] 変数、条件分岐、セーブ/ロード
+
+## M3: AI制作支援
+
+- [ ] Provider抽象化と安全な資格情報保存
+- [ ] OpenAI Provider
+- [ ] Ollama Provider
+- [ ] 構造化Project Command生成
+- [ ] 差分プレビュー、確認、Undo
+- [ ] 設定矛盾と不足アセットの検査
+
+## M4: 配布
+
+- [ ] Windows向けゲームランタイム
+- [ ] アセット収集とパッケージ生成
+- [ ] Game.exeビルド
+- [ ] 約15分のサンプル作品によるE2E検証

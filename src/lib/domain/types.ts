@@ -1,0 +1,152 @@
+export const PROJECT_SCHEMA_VERSION = 1 as const;
+
+export type ProjectId = string;
+export type CharacterId = string;
+export type AssetId = string;
+export type SceneId = string;
+export type VariableId = string;
+
+export interface Project {
+  schemaVersion: typeof PROJECT_SCHEMA_VERSION;
+  id: ProjectId;
+  title: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  characters: Character[];
+  assets: Asset[];
+  story: Story;
+  variables: VariableDefinition[];
+  settings: ProjectSettings;
+}
+
+export interface Character {
+  id: CharacterId;
+  name: string;
+  role: "protagonist" | "heroine" | "hero" | "supporting" | "narrator";
+  summary: string;
+  traits: string[];
+  portraits: CharacterPortrait[];
+}
+
+export interface CharacterPortrait {
+  expression: string;
+  assetId: AssetId;
+}
+
+export type AssetType = "background" | "character" | "bgm" | "voice";
+
+export interface Asset {
+  id: AssetId;
+  type: AssetType;
+  name: string;
+  relativePath: string;
+  mediaType?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+}
+
+export interface Story {
+  startSceneId: SceneId | null;
+  scenes: Scene[];
+}
+
+export interface Scene {
+  id: SceneId;
+  title: string;
+  backgroundAssetId?: AssetId;
+  bgmAssetId?: AssetId;
+  nodes: StoryNode[];
+}
+
+export type StoryNode =
+  | DialogueNode
+  | NarrationNode
+  | ChoiceNode
+  | CommandNode
+  | EndNode;
+
+interface BaseStoryNode {
+  id: string;
+}
+
+export interface DialogueNode extends BaseStoryNode {
+  type: "dialogue";
+  characterId: CharacterId;
+  text: string;
+  expression?: string;
+  voiceAssetId?: AssetId;
+}
+
+export interface NarrationNode extends BaseStoryNode {
+  type: "narration";
+  text: string;
+}
+
+export interface ChoiceNode extends BaseStoryNode {
+  type: "choice";
+  choices: Choice[];
+}
+
+export interface Choice {
+  id: string;
+  label: string;
+  targetSceneId: SceneId;
+  condition?: VariableCondition;
+  effects?: VariableEffect[];
+}
+
+export interface CommandNode extends BaseStoryNode {
+  type: "command";
+  effects: VariableEffect[];
+}
+
+export interface EndNode extends BaseStoryNode {
+  type: "end";
+  endingName?: string;
+}
+
+export type VariableValue = string | number | boolean;
+
+export interface VariableDefinition {
+  id: VariableId;
+  name: string;
+  type: "string" | "number" | "boolean";
+  initialValue: VariableValue;
+  description: string;
+}
+
+export interface VariableCondition {
+  variableId: VariableId;
+  operator: "eq" | "neq" | "gt" | "gte" | "lt" | "lte";
+  value: VariableValue;
+}
+
+export interface VariableEffect {
+  variableId: VariableId;
+  operation: "set" | "add" | "subtract";
+  value: VariableValue;
+}
+
+export interface ProjectSettings {
+  locale: string;
+  gameWidth: number;
+  gameHeight: number;
+  textSpeed: number;
+  windowTitle: string;
+}
+
+export interface RuntimeState {
+  currentSceneId: SceneId;
+  nodeIndex: number;
+  variables: Record<VariableId, VariableValue>;
+  history: RuntimeHistoryEntry[];
+}
+
+export interface RuntimeHistoryEntry {
+  sceneId: SceneId;
+  nodeId: string;
+  characterId?: CharacterId;
+  text: string;
+}
