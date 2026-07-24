@@ -1,5 +1,8 @@
 use crate::{
-    domain::{is_safe_relative_path, validate_project, Asset, AssetType, Project},
+    domain::{
+        is_safe_relative_path, validate_project, Asset, AssetType, Project, RuntimeState,
+        StoryNode, VariableType, VariableValue,
+    },
     error::{CommandError, CommandResult},
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -16,6 +19,7 @@ use uuid::Uuid;
 
 const PROJECT_FILE_NAME: &str = "project.json";
 const AUTOSAVE_RELATIVE_PATH: &str = ".autosave/project.autosave.json";
+const RUNTIME_SAVE_VERSION: u32 = 1;
 const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 250 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -72,6 +76,37 @@ pub struct ImportedAsset {
     pub asset: Asset,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSaveRequest {
+    pub root_path: String,
+    pub slot: String,
+    pub state: RuntimeState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeLoadRequest {
+    pub root_path: String,
+    pub slot: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSaveReceipt {
+    pub slot: String,
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSaveEnvelope {
+    version: u32,
+    project_id: String,
+    saved_at: String,
+    state: RuntimeState,
 }
 
 pub fn create_project(request: CreateProjectRequest) -> CommandResult<ProjectSession> {
@@ -341,6 +376,61 @@ pub fn load_asset_thumbnail(root_path: String, relative_path: String) -> Command
     Ok(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
 }
 
+pub fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<RuntimeSaveReceipt> {
+    validate_runtime_slot(&request.slot)?;
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    validate_runtime_state(&project, &request.state)?;
+    let saved_at = Utc::now().to_rfc3339();
+    let envelope = RuntimeSaveEnvelope {
+        version: RUNTIME_SAVE_VERSION,
+        project_id: project.id,
+        saved_at: saved_at.clone(),
+        state: request.state,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&envelope).map_err(|error| {
+        CommandError::new(
+            "RUNTIME_SAVE_JSON",
+            format!("Runtime Saveを生成できません: {error}"),
+        )
+    })?;
+    bytes.push(b'\n');
+    atomic_write_bytes(&runtime_save_path(&root, &request.slot), &bytes)?;
+    Ok(RuntimeSaveReceipt {
+        slot: request.slot,
+        saved_at,
+    })
+}
+
+pub fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<RuntimeState> {
+    validate_runtime_slot(&request.slot)?;
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    let path = runtime_save_path(&root, &request.slot);
+    let bytes =
+        fs::read(&path).map_err(|error| CommandError::io("Runtime Saveを読み込めません", error))?;
+    let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "RUNTIME_SAVE_JSON",
+            format!("Runtime Saveの形式が不正です: {error}"),
+        )
+    })?;
+    if envelope.version != RUNTIME_SAVE_VERSION {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_VERSION",
+            format!("Runtime Save version {} は未対応です。", envelope.version),
+        ));
+    }
+    if envelope.project_id != project.id {
+        return Err(CommandError::new(
+            "RUNTIME_PROJECT_MISMATCH",
+            "Runtime Saveは別のProjectのデータです。",
+        ));
+    }
+    validate_runtime_state(&project, &envelope.state)?;
+    Ok(envelope.state)
+}
+
 fn session_for(root: PathBuf, project: Project) -> CommandResult<ProjectSession> {
     let project_file = root.join(PROJECT_FILE_NAME);
     let recovery = recovery_info(&root, &project)?;
@@ -373,6 +463,7 @@ fn recovery_info(root: &Path, saved_project: &Project) -> CommandResult<Option<R
 fn create_project_directories(root: &Path) -> CommandResult<()> {
     for relative in [
         ".autosave",
+        ".runtime/saves",
         "assets/.thumbnails",
         "assets/backgrounds",
         "assets/characters",
@@ -381,6 +472,118 @@ fn create_project_directories(root: &Path) -> CommandResult<()> {
     ] {
         fs::create_dir_all(root.join(relative))
             .map_err(|error| CommandError::io("プロジェクト構造を作成できません", error))?;
+    }
+    Ok(())
+}
+
+fn runtime_save_path(root: &Path, slot: &str) -> PathBuf {
+    root.join(".runtime")
+        .join("saves")
+        .join(format!("{slot}.json"))
+}
+
+fn validate_runtime_slot(slot: &str) -> CommandResult<()> {
+    if slot.is_empty()
+        || slot.len() > 32
+        || !slot
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_'))
+    {
+        return Err(CommandError::new(
+            "RUNTIME_SLOT",
+            "セーブスロットは英数字、-、_の1〜32文字で指定してください。",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_runtime_state(project: &Project, state: &RuntimeState) -> CommandResult<()> {
+    let scene = project
+        .story
+        .scenes
+        .iter()
+        .find(|scene| scene.id == state.current_scene_id)
+        .ok_or_else(|| {
+            CommandError::new(
+                "RUNTIME_SCENE",
+                "Runtime Stateの現在シーンがProjectに存在しません。",
+            )
+        })?;
+    if state.node_index > scene.nodes.len() {
+        return Err(CommandError::new(
+            "RUNTIME_NODE",
+            "Runtime StateのNode位置がシーン範囲外です。",
+        ));
+    }
+    if state.variables.len() != project.variables.len() {
+        return Err(CommandError::new(
+            "RUNTIME_VARIABLES",
+            "Runtime Stateの変数集合がProjectと一致しません。",
+        ));
+    }
+    for definition in &project.variables {
+        let value = state.variables.get(&definition.id).ok_or_else(|| {
+            CommandError::new(
+                "RUNTIME_VARIABLES",
+                format!("Runtime Stateに変数 '{}' がありません。", definition.id),
+            )
+        })?;
+        let type_matches = matches!(
+            (&definition.variable_type, value),
+            (VariableType::String, VariableValue::String(_))
+                | (VariableType::Number, VariableValue::Number(_))
+                | (VariableType::Boolean, VariableValue::Boolean(_))
+        );
+        if !type_matches {
+            return Err(CommandError::new(
+                "RUNTIME_VARIABLES",
+                format!(
+                    "Runtime Stateの変数 '{}' の型が一致しません。",
+                    definition.id
+                ),
+            ));
+        }
+    }
+    for entry in &state.history {
+        let history_scene = project
+            .story
+            .scenes
+            .iter()
+            .find(|candidate| candidate.id == entry.scene_id)
+            .ok_or_else(|| {
+                CommandError::new(
+                    "RUNTIME_HISTORY",
+                    "Runtime履歴が存在しないシーンを参照しています。",
+                )
+            })?;
+        let node_exists = history_scene.nodes.iter().any(|node| {
+            let id = match node {
+                StoryNode::Dialogue { id, .. }
+                | StoryNode::Narration { id, .. }
+                | StoryNode::Choice { id, .. }
+                | StoryNode::Command { id, .. }
+                | StoryNode::End { id, .. } => id,
+            };
+            id == &entry.node_id
+        });
+        if !node_exists {
+            return Err(CommandError::new(
+                "RUNTIME_HISTORY",
+                "Runtime履歴が存在しないNodeを参照しています。",
+            ));
+        }
+        if let Some(character_id) = &entry.character_id {
+            if !project
+                .characters
+                .iter()
+                .any(|character| &character.id == character_id)
+            {
+                return Err(CommandError::new(
+                    "RUNTIME_HISTORY",
+                    "Runtime履歴が存在しないCharacterを参照しています。",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -724,5 +927,122 @@ mod tests {
     fn rejects_wrong_extension_for_asset_type() {
         assert!(validate_extension(AssetType::Background, "mp3").is_err());
         assert!(validate_extension(AssetType::Voice, "m4a").is_ok());
+    }
+
+    #[test]
+    fn saves_and_loads_runtime_state() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Runtime Test".to_string(),
+        })
+        .unwrap();
+        let state = RuntimeState {
+            current_scene_id: "scene-start".to_string(),
+            node_index: 0,
+            variables: std::collections::HashMap::new(),
+            history: Vec::new(),
+        };
+        let mut project = created.project;
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes.push(crate::domain::Scene {
+            id: "scene-start".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![StoryNode::End {
+                id: "end".to_string(),
+                ending_name: None,
+            }],
+        });
+        save_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project,
+        })
+        .unwrap();
+
+        let receipt = save_runtime_state(RuntimeSaveRequest {
+            root_path: created.root_path.clone(),
+            slot: "quick".to_string(),
+            state: state.clone(),
+        })
+        .unwrap();
+        let loaded = load_runtime_state(RuntimeLoadRequest {
+            root_path: created.root_path.clone(),
+            slot: "quick".to_string(),
+        })
+        .unwrap();
+
+        assert_eq!(receipt.slot, "quick");
+        assert_eq!(loaded, state);
+        assert!(Path::new(&created.root_path)
+            .join(".runtime/saves/quick.json")
+            .is_file());
+    }
+
+    #[test]
+    fn rejects_runtime_save_from_another_project() {
+        let parent = tempdir().unwrap();
+        let first = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Runtime Source".to_string(),
+        })
+        .unwrap();
+        let second = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Runtime Target".to_string(),
+        })
+        .unwrap();
+
+        for session in [&first, &second] {
+            let mut project = session.project.clone();
+            project.story.start_scene_id = Some("scene-start".to_string());
+            project.story.scenes.push(crate::domain::Scene {
+                id: "scene-start".to_string(),
+                title: "開始".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![StoryNode::End {
+                    id: "end".to_string(),
+                    ending_name: None,
+                }],
+            });
+            save_project(SaveProjectRequest {
+                root_path: session.root_path.clone(),
+                project,
+            })
+            .unwrap();
+        }
+
+        save_runtime_state(RuntimeSaveRequest {
+            root_path: first.root_path.clone(),
+            slot: "quick".to_string(),
+            state: RuntimeState {
+                current_scene_id: "scene-start".to_string(),
+                node_index: 0,
+                variables: std::collections::HashMap::new(),
+                history: Vec::new(),
+            },
+        })
+        .unwrap();
+        fs::copy(
+            Path::new(&first.root_path).join(".runtime/saves/quick.json"),
+            Path::new(&second.root_path).join(".runtime/saves/quick.json"),
+        )
+        .unwrap();
+
+        let error = load_runtime_state(RuntimeLoadRequest {
+            root_path: second.root_path,
+            slot: "quick".to_string(),
+        })
+        .unwrap_err();
+
+        assert_eq!(error.code, "RUNTIME_PROJECT_MISMATCH");
+    }
+
+    #[test]
+    fn rejects_unsafe_runtime_slot() {
+        assert!(validate_runtime_slot("../quick").is_err());
+        assert!(validate_runtime_slot("quick").is_ok());
     }
 }

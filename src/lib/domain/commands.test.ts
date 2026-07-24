@@ -65,4 +65,78 @@ describe("applyProjectCommand", () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
   });
+
+  it("rejects a dialogue that references a missing character", () => {
+    const result = applyProjectCommand(sampleProject, {
+      type: "story.scene.upsert",
+      payload: {
+        id: "scene-invalid",
+        title: "不正なシーン",
+        nodes: [
+          {
+            id: "dialogue-invalid",
+            type: "dialogue",
+            characterId: "character-missing",
+            text: "届かない台詞",
+          },
+        ],
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
+  });
+
+  it("rejects a choice whose target scene does not exist", () => {
+    const result = applyProjectCommand(sampleProject, {
+      type: "story.scene.upsert",
+      payload: {
+        id: "scene-invalid",
+        title: "不正な分岐",
+        nodes: [
+          {
+            id: "choice-node",
+            type: "choice",
+            choices: [
+              {
+                id: "choice-missing",
+                label: "存在しない場所へ",
+                targetSceneId: "scene-missing",
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
+  });
+
+  it("rejects changing a referenced numeric variable to boolean", () => {
+    const project = structuredClone(sampleProject);
+    project.variables.push({
+      id: "affection",
+      name: "好感度",
+      type: "number",
+      initialValue: 0,
+      description: "",
+    });
+    project.story.scenes[0].nodes.unshift({
+      id: "add-affection",
+      type: "command",
+      effects: [{ variableId: "affection", operation: "add", value: 1 }],
+    });
+
+    const result = applyProjectCommand(project, {
+      type: "variable.upsert",
+      payload: {
+        id: "affection",
+        name: "好感度",
+        type: "boolean",
+        initialValue: false,
+        description: "",
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
+  });
 });

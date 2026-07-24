@@ -1,9 +1,13 @@
 <script lang="ts">
+  import CharacterEditor from "./lib/components/CharacterEditor.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
-  import { applyProjectCommand } from "./lib/domain/commands";
+  import RuntimePreview from "./lib/components/RuntimePreview.svelte";
+  import StoryEditor from "./lib/components/StoryEditor.svelte";
+  import VariableEditor from "./lib/components/VariableEditor.svelte";
+  import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
   import { sampleProject } from "./lib/domain/sample-project";
-  import type { Asset, AssetType, Project, StoryNode } from "./lib/domain/types";
+  import type { Asset, AssetType, Project } from "./lib/domain/types";
   import { selectAssetFiles, selectProjectFile, selectProjectParent } from "./lib/project/dialogs";
   import { createProjectGateway, normalizeProjectError } from "./lib/project/gateway";
   import type { ProjectSession } from "./lib/project/types";
@@ -36,9 +40,9 @@
 
   let draft = "";
   let nextMessageId = 4;
+  let editorMode: "chat" | "characters" | "story" | "variables" = "chat";
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
-  let isPlaying = false;
   let messages: ChatMessage[] = [
     {
       id: 1,
@@ -73,17 +77,6 @@
     { id: "voice", label: "Voice" },
   ];
 
-  $: activeScene =
-    project.story.scenes.find((scene) => scene.id === project.story.startSceneId) ??
-    project.story.scenes[0];
-  $: previewNode = activeScene?.nodes.find(
-    (node): node is Extract<StoryNode, { type: "dialogue" | "narration" }> =>
-      node.type === "dialogue" || node.type === "narration",
-  );
-  $: speaker =
-    previewNode?.type === "dialogue"
-      ? project.characters.find((character) => character.id === previewNode.characterId)?.name
-      : undefined;
   $: filteredAssets = project.assets.filter(
     (asset) => selectedAssetType === "all" || asset.type === selectedAssetType,
   );
@@ -306,6 +299,15 @@
     ];
   }
 
+  function handleProjectCommand(command: ProjectCommand): void {
+    const result = applyProjectCommand(project, command);
+    if (!result.ok) {
+      notify(result.error.message, "error");
+      return;
+    }
+    markProjectDirty(result.project);
+  }
+
   function markProjectDirty(nextProject: Project): void {
     project = nextProject;
     isDirty = true;
@@ -455,98 +457,76 @@
   {/if}
 
   <main class="workspace">
-    <section class="panel chat-panel" aria-label="AIチャット">
-      <div class="panel-heading">
-        <div>
-          <p class="section-kicker">CREATE WITH AI</p>
-          <h2>物語をつくる</h2>
-        </div>
-        <button class="round-button" type="button" aria-label="新しい会話">＋</button>
-      </div>
+    <section class="panel creation-panel" aria-label="制作エディター">
+      <nav class="studio-mode-tabs" aria-label="制作モード">
+        <button class:active={editorMode === "chat"} type="button" onclick={() => (editorMode = "chat")}><span>✦</span>AIチャット</button>
+        <button class:active={editorMode === "characters"} type="button" onclick={() => (editorMode = "characters")}><span>人</span>キャラクター</button>
+        <button class:active={editorMode === "story"} type="button" onclick={() => (editorMode = "story")}><span>◇</span>ストーリー</button>
+        <button class:active={editorMode === "variables"} type="button" onclick={() => (editorMode = "variables")}><span>⌘</span>変数</button>
+      </nav>
 
-      <div class="chat-scroll" aria-live="polite">
-        <div class="day-separator"><span>今日</span></div>
-        {#each messages as message (message.id)}
-          <article class:assistant-message={message.role === "assistant"} class:user-message={message.role === "user"} class="message">
-            {#if message.role === "assistant"}<div class="ai-avatar" aria-hidden="true">✦</div>{/if}
-            <div class="message-body">
-              <p>{message.content}</p>
-              {#if message.commandLabel}<span class="command-chip">✓ {message.commandLabel}</span>{/if}
+      <div class="creation-content">
+        {#if editorMode === "chat"}
+          <div class="chat-view">
+            <div class="panel-heading">
+              <div>
+                <p class="section-kicker">CREATE WITH AI</p>
+                <h2>物語をつくる</h2>
+              </div>
+              <button class="round-button" type="button" aria-label="新しい会話">＋</button>
             </div>
-          </article>
-        {/each}
-      </div>
 
-      <div class="composer-wrap">
-        <div class="suggestions" aria-label="入力候補">
-          <button type="button" onclick={() => (draft = "主人公を『一樹』で追加")}>主人公を追加</button>
-          <button type="button" onclick={() => (draft = "次のシーンを考えて")}>次のシーン</button>
-          <button type="button" onclick={() => (draft = "設定の矛盾を確認して")}>矛盾を確認</button>
-        </div>
-        <div class="composer">
-          <textarea
-            bind:value={draft}
-            onkeydown={handleComposerKeydown}
-            rows="2"
-            aria-label="AIへのメッセージ"
-            placeholder="作りたいものを話してください…"
-          ></textarea>
-          <div class="composer-footer">
-            <span>Enterで送信 · Shift+Enterで改行</span>
-            <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim()} aria-label="送信">↑</button>
+            <div class="chat-scroll" aria-live="polite">
+              <div class="day-separator"><span>今日</span></div>
+              {#each messages as message (message.id)}
+                <article class:assistant-message={message.role === "assistant"} class:user-message={message.role === "user"} class="message">
+                  {#if message.role === "assistant"}<div class="ai-avatar" aria-hidden="true">✦</div>{/if}
+                  <div class="message-body">
+                    <p>{message.content}</p>
+                    {#if message.commandLabel}<span class="command-chip">✓ {message.commandLabel}</span>{/if}
+                  </div>
+                </article>
+              {/each}
+            </div>
+
+            <div class="composer-wrap">
+              <div class="suggestions" aria-label="入力候補">
+                <button type="button" onclick={() => (draft = "主人公を『一樹』で追加")}>主人公を追加</button>
+                <button type="button" onclick={() => (draft = "次のシーンを考えて")}>次のシーン</button>
+                <button type="button" onclick={() => (draft = "設定の矛盾を確認して")}>矛盾を確認</button>
+              </div>
+              <div class="composer">
+                <textarea
+                  bind:value={draft}
+                  onkeydown={handleComposerKeydown}
+                  rows="2"
+                  aria-label="AIへのメッセージ"
+                  placeholder="作りたいものを話してください…"
+                ></textarea>
+                <div class="composer-footer">
+                  <span>Enterで送信 · Shift+Enterで改行</span>
+                  <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim()} aria-label="送信">↑</button>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        {:else if editorMode === "characters"}
+          <CharacterEditor {project} oncommand={handleProjectCommand} />
+        {:else if editorMode === "story"}
+          <StoryEditor {project} oncommand={handleProjectCommand} />
+        {:else}
+          <VariableEditor {project} oncommand={handleProjectCommand} />
+        {/if}
       </div>
     </section>
 
-    <section class="panel preview-panel" aria-label="ゲームプレビュー">
-      <div class="panel-heading preview-heading">
-        <div>
-          <p class="section-kicker">LIVE PREVIEW</p>
-          <h2>{activeScene?.title ?? "シーンを作成してください"}</h2>
-        </div>
-        <div class="preview-tools">
-          <span>{project.settings.gameWidth} × {project.settings.gameHeight}</span>
-          <button class="round-button" type="button" aria-label="その他の操作">•••</button>
-        </div>
-      </div>
-
-      <div class="preview-frame">
-        <div class:empty={!activeScene} class:playing={isPlaying} class="stage">
-          <div class="sun-glow"></div>
-          <div class="window-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-          <div class="desk-lines" aria-hidden="true"><i></i><i></i><i></i></div>
-          {#if activeScene}
-            <div class="character-silhouette" aria-label="キャラクター立ち絵プレースホルダー">
-              <span class="head"></span><span class="body"></span>
-            </div>
-            <div class="scene-label">SCENE 01 · AFTER SCHOOL</div>
-            <div class="novel-box">
-              {#if speaker}<strong>{speaker}</strong>{/if}
-              <p>{previewNode?.text ?? "シーンに台詞またはナレーションを追加してください。"}</p>
-              <span class="continue-mark">◆</span>
-            </div>
-          {:else}
-            <div class="empty-stage-message"><span>✦</span><strong>最初のシーンを作りましょう</strong><p>AIチャットに舞台や冒頭の出来事を伝えてください。</p></div>
-          {/if}
-        </div>
-        <div class="preview-controls">
-          <button class="play-button" type="button" onclick={() => (isPlaying = !isPlaying)} disabled={!activeScene} aria-label={isPlaying ? "停止" : "再生"}>
-            {isPlaying ? "■" : "▶"}
-          </button>
-          <span>{isPlaying ? "プレビュー実行中" : "プレビューを再生"}</span>
-          <div class="control-spacer"></div>
-          <span class="runtime-state">SCENE {project.story.scenes.length > 0 ? 1 : 0} / {project.story.scenes.length}</span>
-        </div>
-      </div>
-
-      <div class="project-summary">
-        <div><strong>{project.characters.length}</strong><span>Characters</span></div>
-        <div><strong>{project.story.scenes.length}</strong><span>Scenes</span></div>
-        <div><strong>{project.assets.length}</strong><span>Assets</span></div>
-        <div><strong>{project.variables.length}</strong><span>Variables</span></div>
-      </div>
-    </section>
+    <RuntimePreview
+      {project}
+      rootPath={session?.rootPath ?? null}
+      {gateway}
+      {thumbnails}
+      onnotify={notify}
+    />
   </main>
 
   <section class="assets-panel" aria-label="アセット">

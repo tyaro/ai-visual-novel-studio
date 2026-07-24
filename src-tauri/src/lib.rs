@@ -6,7 +6,7 @@ use domain::Project;
 use error::{CommandError, CommandResult};
 use storage::{
     AutosaveReceipt, CreateProjectRequest, ImportAssetRequest, ImportedAsset, ProjectSession,
-    SaveProjectRequest,
+    RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest, SaveProjectRequest,
 };
 
 async fn run_blocking<T, F>(operation: F) -> CommandResult<T>
@@ -64,6 +64,16 @@ async fn load_asset_thumbnail(root_path: String, relative_path: String) -> Comma
     run_blocking(move || storage::load_asset_thumbnail(root_path, relative_path)).await
 }
 
+#[tauri::command]
+async fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<RuntimeSaveReceipt> {
+    run_blocking(move || storage::save_runtime_state(request)).await
+}
+
+#[tauri::command]
+async fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<domain::RuntimeState> {
+    run_blocking(move || storage::load_runtime_state(request)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -76,7 +86,9 @@ pub fn run() {
             recover_project,
             discard_recovery,
             import_asset,
-            load_asset_thumbnail
+            load_asset_thumbnail,
+            save_runtime_state,
+            load_runtime_state
         ])
         .run(tauri::generate_context!())
         .expect("failed to run AI Visual Novel Studio");

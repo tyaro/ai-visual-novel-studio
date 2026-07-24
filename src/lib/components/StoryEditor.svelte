@@ -1,0 +1,555 @@
+<script lang="ts">
+  import type { ProjectCommand } from "../domain/commands";
+  import type {
+    Choice,
+    Project,
+    Scene,
+    StoryNode,
+    VariableCondition,
+    VariableEffect,
+    VariableValue,
+  } from "../domain/types";
+
+  export let project: Project;
+  export let oncommand: (command: ProjectCommand) => void;
+
+  const nodeLabels: Record<StoryNode["type"], string> = {
+    narration: "ナレーション",
+    dialogue: "台詞",
+    choice: "選択肢",
+    command: "変数操作",
+    end: "終了",
+  };
+
+  let selectedSceneId = "";
+  let loadedKey = "";
+  let draft: Scene | null = null;
+  let selectedNodeId = "";
+  let newNodeType: StoryNode["type"] = "narration";
+
+  $: if (!project.story.scenes.some((scene) => scene.id === selectedSceneId)) {
+    selectedSceneId = project.story.scenes[0]?.id ?? "";
+  }
+  $: sourceScene = project.story.scenes.find((scene) => scene.id === selectedSceneId);
+  $: sourceKey = sourceScene ? `${sourceScene.id}:${project.updatedAt}` : "";
+  $: if (sourceScene && sourceKey !== loadedKey) {
+    loadedKey = sourceKey;
+    draft = structuredClone(sourceScene);
+    selectedNodeId = draft.nodes.some((node) => node.id === selectedNodeId)
+      ? selectedNodeId
+      : (draft.nodes[0]?.id ?? "");
+  }
+  $: selectedNode = draft?.nodes.find((node) => node.id === selectedNodeId);
+  $: backgroundAssets = project.assets.filter((asset) => asset.type === "background");
+  $: bgmAssets = project.assets.filter((asset) => asset.type === "bgm");
+
+  function addScene(): void {
+    const scene: Scene = {
+      id: makeId("scene"),
+      title: `シーン ${project.story.scenes.length + 1}`,
+      nodes: [],
+    };
+    oncommand({ type: "story.scene.upsert", payload: scene });
+    if (project.story.startSceneId === null) {
+      oncommand({ type: "story.start.set", payload: { sceneId: scene.id } });
+    }
+    selectedSceneId = scene.id;
+    selectedNodeId = "";
+    draft = structuredClone(scene);
+    loadedKey = `${scene.id}:${project.updatedAt}`;
+  }
+
+  function saveScene(): void {
+    if (!draft) return;
+    oncommand({
+      type: "story.scene.upsert",
+      payload: { ...structuredClone(draft), title: draft.title.trim() },
+    });
+  }
+
+  function deleteScene(): void {
+    if (!draft || !window.confirm(`「${draft.title}」を削除しますか？`)) return;
+    oncommand({
+      type: "entity.delete",
+      payload: { entityType: "scene", id: draft.id },
+    });
+  }
+
+  function setStartScene(): void {
+    if (!draft) return;
+    oncommand({ type: "story.start.set", payload: { sceneId: draft.id } });
+  }
+
+  function addNode(): void {
+    if (!draft) return;
+    const node = createNode(newNodeType);
+    if (!node) return;
+    draft = { ...draft, nodes: [...draft.nodes, node] };
+    selectedNodeId = node.id;
+  }
+
+  function createNode(type: StoryNode["type"]): StoryNode | null {
+    const id = makeId("node");
+    if (type === "narration") return { id, type, text: "" };
+    if (type === "dialogue") {
+      const character = project.characters[0];
+      if (!character) {
+        window.alert("先にキャラクターを作成してください。");
+        return null;
+      }
+      return { id, type, characterId: character.id, text: "" };
+    }
+    if (type === "choice") {
+      if (!draft) return null;
+      return {
+        id,
+        type,
+        choices: [
+          { id: makeId("choice"), label: "選択肢", targetSceneId: draft.id },
+        ],
+      };
+    }
+    if (type === "command") return { id, type, effects: [] };
+    return { id, type, endingName: "" };
+  }
+
+  function updateSelectedNode(node: StoryNode): void {
+    if (!draft) return;
+    draft = {
+      ...draft,
+      nodes: draft.nodes.map((candidate) => (candidate.id === node.id ? node : candidate)),
+    };
+  }
+
+  function deleteNode(): void {
+    if (!draft || !selectedNode) return;
+    const index = draft.nodes.findIndex((node) => node.id === selectedNode.id);
+    const nodes = draft.nodes.filter((node) => node.id !== selectedNode.id);
+    draft = { ...draft, nodes };
+    selectedNodeId = nodes[Math.min(index, nodes.length - 1)]?.id ?? "";
+  }
+
+  function moveNode(offset: -1 | 1): void {
+    if (!draft || !selectedNode) return;
+    const index = draft.nodes.findIndex((node) => node.id === selectedNode.id);
+    const target = index + offset;
+    if (index < 0 || target < 0 || target >= draft.nodes.length) return;
+    const nodes = [...draft.nodes];
+    [nodes[index], nodes[target]] = [nodes[target], nodes[index]];
+    draft = { ...draft, nodes };
+  }
+
+  function addChoice(node: Extract<StoryNode, { type: "choice" }>): void {
+    if (!draft) return;
+    updateSelectedNode({
+      ...node,
+      choices: [
+        ...node.choices,
+        { id: makeId("choice"), label: "新しい選択肢", targetSceneId: draft.id },
+      ],
+    });
+  }
+
+  function updateChoice(
+    node: Extract<StoryNode, { type: "choice" }>,
+    index: number,
+    choice: Choice,
+  ): void {
+    updateSelectedNode({
+      ...node,
+      choices: node.choices.map((candidate, candidateIndex) =>
+        candidateIndex === index ? choice : candidate,
+      ),
+    });
+  }
+
+  function deleteChoice(node: Extract<StoryNode, { type: "choice" }>, index: number): void {
+    updateSelectedNode({
+      ...node,
+      choices: node.choices.filter((_, candidateIndex) => candidateIndex !== index),
+    });
+  }
+
+  function toggleCondition(
+    node: Extract<StoryNode, { type: "choice" }>,
+    index: number,
+    enabled: boolean,
+  ): void {
+    const choice = node.choices[index];
+    if (!choice) return;
+    const variable = project.variables[0];
+    const condition: VariableCondition | undefined =
+      enabled && variable
+        ? { variableId: variable.id, operator: "eq", value: variable.initialValue }
+        : undefined;
+    updateChoice(node, index, { ...choice, condition });
+  }
+
+  function updateConditionVariable(
+    node: Extract<StoryNode, { type: "choice" }>,
+    index: number,
+    variableId: string,
+  ): void {
+    const choice = node.choices[index];
+    const variable = project.variables.find((candidate) => candidate.id === variableId);
+    if (!choice?.condition || !variable) return;
+    updateChoice(node, index, {
+      ...choice,
+      condition: {
+        variableId,
+        operator: "eq",
+        value: variable.initialValue,
+      },
+    });
+  }
+
+  function updateConditionValue(
+    node: Extract<StoryNode, { type: "choice" }>,
+    index: number,
+    raw: string,
+  ): void {
+    const choice = node.choices[index];
+    if (!choice?.condition) return;
+    updateChoice(node, index, {
+      ...choice,
+      condition: {
+        ...choice.condition,
+        value: parseValue(choice.condition.variableId, raw),
+      },
+    });
+  }
+
+  function addChoiceEffect(node: Extract<StoryNode, { type: "choice" }>, index: number): void {
+    const choice = node.choices[index];
+    const variable = project.variables[0];
+    if (!choice || !variable) return;
+    updateChoice(node, index, {
+      ...choice,
+      effects: [
+        ...(choice.effects ?? []),
+        { variableId: variable.id, operation: "set", value: variable.initialValue },
+      ],
+    });
+  }
+
+  function updateChoiceEffect(
+    node: Extract<StoryNode, { type: "choice" }>,
+    choiceIndex: number,
+    effectIndex: number,
+    effect: VariableEffect,
+  ): void {
+    const choice = node.choices[choiceIndex];
+    if (!choice) return;
+    updateChoice(node, choiceIndex, {
+      ...choice,
+      effects: (choice.effects ?? []).map((candidate, index) =>
+        index === effectIndex ? effect : candidate,
+      ),
+    });
+  }
+
+  function deleteChoiceEffect(
+    node: Extract<StoryNode, { type: "choice" }>,
+    choiceIndex: number,
+    effectIndex: number,
+  ): void {
+    const choice = node.choices[choiceIndex];
+    if (!choice) return;
+    const effects = (choice.effects ?? []).filter((_, index) => index !== effectIndex);
+    updateChoice(node, choiceIndex, { ...choice, effects: effects.length ? effects : undefined });
+  }
+
+  function addCommandEffect(node: Extract<StoryNode, { type: "command" }>): void {
+    const variable = project.variables[0];
+    if (!variable) return;
+    updateSelectedNode({
+      ...node,
+      effects: [
+        ...node.effects,
+        { variableId: variable.id, operation: "set", value: variable.initialValue },
+      ],
+    });
+  }
+
+  function updateCommandEffect(
+    node: Extract<StoryNode, { type: "command" }>,
+    index: number,
+    effect: VariableEffect,
+  ): void {
+    updateSelectedNode({
+      ...node,
+      effects: node.effects.map((candidate, candidateIndex) =>
+        candidateIndex === index ? effect : candidate,
+      ),
+    });
+  }
+
+  function deleteCommandEffect(
+    node: Extract<StoryNode, { type: "command" }>,
+    index: number,
+  ): void {
+    updateSelectedNode({
+      ...node,
+      effects: node.effects.filter((_, candidateIndex) => candidateIndex !== index),
+    });
+  }
+
+  function changeEffectVariable(effect: VariableEffect, variableId: string): VariableEffect {
+    const variable = project.variables.find((candidate) => candidate.id === variableId);
+    return {
+      variableId,
+      operation: "set",
+      value: variable?.initialValue ?? false,
+    };
+  }
+
+  function parseValue(variableId: string, raw: string): VariableValue {
+    const variable = project.variables.find((candidate) => candidate.id === variableId);
+    if (variable?.type === "number") return Number(raw);
+    if (variable?.type === "boolean") return raw === "true";
+    return raw;
+  }
+
+  function variableType(variableId: string): "string" | "number" | "boolean" {
+    return project.variables.find((variable) => variable.id === variableId)?.type ?? "string";
+  }
+
+  function nodeSummary(node: StoryNode): string {
+    if (node.type === "dialogue" || node.type === "narration") return node.text || "テキスト未入力";
+    if (node.type === "choice") return `${node.choices.length}個の選択肢`;
+    if (node.type === "command") return `${node.effects.length}個の変数操作`;
+    return node.endingName || "エンディング";
+  }
+
+  function makeId(prefix: string): string {
+    const id =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    return `${prefix}-${id}`;
+  }
+</script>
+
+<div class="story-editor">
+  <aside class="scene-list">
+    <div class="scene-heading">
+      <div><span>SCENES</span><strong>{project.story.scenes.length} scenes</strong></div>
+      <button type="button" onclick={addScene}>＋</button>
+    </div>
+    {#each project.story.scenes as scene, index (scene.id)}
+      <button class:active={scene.id === selectedSceneId} type="button" onclick={() => (selectedSceneId = scene.id)}>
+        <span class="scene-number">{String(index + 1).padStart(2, "0")}</span>
+        <span><strong>{scene.title}</strong><small>{scene.nodes.length} nodes {project.story.startSceneId === scene.id ? "· START" : ""}</small></span>
+      </button>
+    {:else}
+      <p>シーンを追加してください。</p>
+    {/each}
+  </aside>
+
+  <section class="scene-workspace">
+    {#if draft}
+      <div class="scene-form">
+        <div class="scene-form-heading">
+          <div><span>SCENE SETTINGS</span><h3>{draft.title}</h3></div>
+          <div class="heading-actions">
+            {#if project.story.startSceneId !== draft.id}<button type="button" onclick={setStartScene}>開始地点にする</button>{/if}
+            <button class="danger" type="button" onclick={deleteScene}>削除</button>
+            <button class="save" type="button" onclick={saveScene} disabled={!draft.title.trim()}>変更を適用</button>
+          </div>
+        </div>
+        <div class="scene-fields">
+          <label>タイトル<input bind:value={draft.title} /></label>
+          <label>背景
+            <select bind:value={draft.backgroundAssetId}>
+              <option value={undefined}>指定なし</option>
+              {#each backgroundAssets as asset}<option value={asset.id}>{asset.name}</option>{/each}
+            </select>
+          </label>
+          <label>BGM
+            <select bind:value={draft.bgmAssetId}>
+              <option value={undefined}>指定なし</option>
+              {#each bgmAssets as asset}<option value={asset.id}>{asset.name}</option>{/each}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="node-workspace">
+        <aside class="node-list">
+          <div class="node-add">
+            <select bind:value={newNodeType}>
+              {#each Object.entries(nodeLabels) as [value, label]}<option {value}>{label}</option>{/each}
+            </select>
+            <button type="button" onclick={addNode}>＋</button>
+          </div>
+          {#each draft.nodes as node, index (node.id)}
+            <button class:active={node.id === selectedNodeId} type="button" onclick={() => (selectedNodeId = node.id)}>
+              <span>{index + 1}</span>
+              <span><strong>{nodeLabels[node.type]}</strong><small>{nodeSummary(node)}</small></span>
+            </button>
+          {:else}
+            <p>Nodeを追加して物語を組み立てます。</p>
+          {/each}
+        </aside>
+
+        <div class="node-editor">
+          {#if selectedNode}
+            <div class="node-toolbar">
+              <div><span>{nodeLabels[selectedNode.type].toUpperCase()} NODE</span><code>{selectedNode.id}</code></div>
+              <div><button type="button" onclick={() => moveNode(-1)}>↑</button><button type="button" onclick={() => moveNode(1)}>↓</button><button class="danger" type="button" onclick={deleteNode}>削除</button></div>
+            </div>
+
+            {#if selectedNode.type === "narration"}
+              <label>本文<textarea value={selectedNode.text} oninput={(event) => updateSelectedNode({ ...selectedNode, text: event.currentTarget.value })} rows="6"></textarea></label>
+            {:else if selectedNode.type === "dialogue"}
+              <label>話者
+                <select value={selectedNode.characterId} onchange={(event) => updateSelectedNode({ ...selectedNode, characterId: event.currentTarget.value })}>
+                  {#each project.characters as character}<option value={character.id}>{character.name}</option>{/each}
+                </select>
+              </label>
+              <label>表情<input value={selectedNode.expression ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, expression: event.currentTarget.value || undefined })} placeholder="smile" /></label>
+              <label>台詞<textarea value={selectedNode.text} oninput={(event) => updateSelectedNode({ ...selectedNode, text: event.currentTarget.value })} rows="5"></textarea></label>
+            {:else if selectedNode.type === "choice"}
+              <div class="subheading"><strong>選択肢</strong><button type="button" onclick={() => addChoice(selectedNode)}>＋ 選択肢</button></div>
+              {#each selectedNode.choices as choice, choiceIndex (choice.id)}
+                <article class="choice-card">
+                  <div class="choice-title"><span>CHOICE {choiceIndex + 1}</span><button type="button" onclick={() => deleteChoice(selectedNode, choiceIndex)}>×</button></div>
+                  <label>表示文<input value={choice.label} oninput={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, label: event.currentTarget.value })} /></label>
+                  <label>遷移先
+                    <select value={choice.targetSceneId} onchange={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, targetSceneId: event.currentTarget.value })}>
+                      {#each project.story.scenes as scene}<option value={scene.id}>{scene.title}</option>{/each}
+                    </select>
+                  </label>
+                  <label class="check"><input type="checkbox" checked={Boolean(choice.condition)} onchange={(event) => toggleCondition(selectedNode, choiceIndex, event.currentTarget.checked)} /> 条件を設定</label>
+                  {#if choice.condition}
+                    <div class="condition-row">
+                      <select value={choice.condition.variableId} onchange={(event) => updateConditionVariable(selectedNode, choiceIndex, event.currentTarget.value)}>
+                        {#each project.variables as variable}<option value={variable.id}>{variable.name}</option>{/each}
+                      </select>
+                      <select value={choice.condition.operator} onchange={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, condition: { ...choice.condition!, operator: event.currentTarget.value as VariableCondition["operator"] } })}>
+                        <option value="eq">=</option><option value="neq">≠</option>
+                        {#if variableType(choice.condition.variableId) === "number"}<option value="gt">&gt;</option><option value="gte">≥</option><option value="lt">&lt;</option><option value="lte">≤</option>{/if}
+                      </select>
+                      {#if variableType(choice.condition.variableId) === "boolean"}
+                        <select value={String(choice.condition.value)} onchange={(event) => updateConditionValue(selectedNode, choiceIndex, event.currentTarget.value)}><option value="true">true</option><option value="false">false</option></select>
+                      {:else}
+                        <input type={variableType(choice.condition.variableId) === "number" ? "number" : "text"} value={String(choice.condition.value)} oninput={(event) => updateConditionValue(selectedNode, choiceIndex, event.currentTarget.value)} />
+                      {/if}
+                    </div>
+                  {/if}
+                  <div class="subheading effects"><strong>選択後の変数操作</strong><button type="button" onclick={() => addChoiceEffect(selectedNode, choiceIndex)} disabled={!project.variables.length}>＋ 操作</button></div>
+                  {#each choice.effects ?? [] as effect, effectIndex}
+                    <div class="effect-row">
+                      <select value={effect.variableId} onchange={(event) => updateChoiceEffect(selectedNode, choiceIndex, effectIndex, changeEffectVariable(effect, event.currentTarget.value))}>
+                        {#each project.variables as variable}<option value={variable.id}>{variable.name}</option>{/each}
+                      </select>
+                      <select value={effect.operation} onchange={(event) => updateChoiceEffect(selectedNode, choiceIndex, effectIndex, { ...effect, operation: event.currentTarget.value as VariableEffect["operation"] })}>
+                        <option value="set">set</option>{#if variableType(effect.variableId) === "number"}<option value="add">add</option><option value="subtract">subtract</option>{/if}
+                      </select>
+                      {#if variableType(effect.variableId) === "boolean"}
+                        <select value={String(effect.value)} onchange={(event) => updateChoiceEffect(selectedNode, choiceIndex, effectIndex, { ...effect, value: event.currentTarget.value === "true" })}><option value="true">true</option><option value="false">false</option></select>
+                      {:else}
+                        <input type={variableType(effect.variableId) === "number" ? "number" : "text"} value={String(effect.value)} oninput={(event) => updateChoiceEffect(selectedNode, choiceIndex, effectIndex, { ...effect, value: parseValue(effect.variableId, event.currentTarget.value) })} />
+                      {/if}
+                      <button type="button" onclick={() => deleteChoiceEffect(selectedNode, choiceIndex, effectIndex)}>×</button>
+                    </div>
+                  {/each}
+                </article>
+              {/each}
+            {:else if selectedNode.type === "command"}
+              <div class="subheading"><strong>自動で実行する変数操作</strong><button type="button" onclick={() => addCommandEffect(selectedNode)} disabled={!project.variables.length}>＋ 操作</button></div>
+              {#each selectedNode.effects as effect, effectIndex}
+                <div class="effect-row">
+                  <select value={effect.variableId} onchange={(event) => updateCommandEffect(selectedNode, effectIndex, changeEffectVariable(effect, event.currentTarget.value))}>
+                    {#each project.variables as variable}<option value={variable.id}>{variable.name}</option>{/each}
+                  </select>
+                  <select value={effect.operation} onchange={(event) => updateCommandEffect(selectedNode, effectIndex, { ...effect, operation: event.currentTarget.value as VariableEffect["operation"] })}>
+                    <option value="set">set</option>{#if variableType(effect.variableId) === "number"}<option value="add">add</option><option value="subtract">subtract</option>{/if}
+                  </select>
+                  {#if variableType(effect.variableId) === "boolean"}
+                    <select value={String(effect.value)} onchange={(event) => updateCommandEffect(selectedNode, effectIndex, { ...effect, value: event.currentTarget.value === "true" })}><option value="true">true</option><option value="false">false</option></select>
+                  {:else}
+                    <input type={variableType(effect.variableId) === "number" ? "number" : "text"} value={String(effect.value)} oninput={(event) => updateCommandEffect(selectedNode, effectIndex, { ...effect, value: parseValue(effect.variableId, event.currentTarget.value) })} />
+                  {/if}
+                  <button type="button" onclick={() => deleteCommandEffect(selectedNode, effectIndex)}>×</button>
+                </div>
+              {/each}
+              {#if !project.variables.length}<p class="hint">先に変数を作成してください。</p>{/if}
+            {:else}
+              <label>エンディング名<input value={selectedNode.endingName ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, endingName: event.currentTarget.value || undefined })} placeholder="例：また会う日まで" /></label>
+            {/if}
+          {:else}
+            <div class="blank"><span>◇</span><strong>Nodeを選択</strong><p>左の一覧からNodeを選ぶか、新しく追加してください。</p></div>
+          {/if}
+        </div>
+      </div>
+    {:else}
+      <div class="blank"><span>物</span><strong>最初のシーンを作りましょう</strong><p>シーンには台詞、選択肢、変数操作、終了を順番に配置できます。</p><button type="button" onclick={addScene}>＋ シーンを追加</button></div>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .story-editor { min-height: 0; height: 100%; display: grid; grid-template-columns: 180px 1fr; }
+  .scene-list { min-width: 0; overflow: auto; border-right: 1px solid var(--line); background: #12131b; }
+  .scene-heading { min-height: 62px; padding: 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+  .scene-heading span, .scene-form-heading span, .node-toolbar span { display: block; color: #777a89; font-size: 8px; font-weight: 700; letter-spacing: .15em; }
+  .scene-heading strong { display: block; margin-top: 3px; font-size: 10px; }
+  .scene-heading button { width: 29px; height: 29px; border: 1px solid var(--line); border-radius: 8px; color: #c9c2ff; background: #1d1e28; cursor: pointer; }
+  .scene-list > button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); text-align: left; background: transparent; cursor: pointer; }
+  .scene-list > button.active { background: rgba(124,106,226,.13); }
+  .scene-number { flex: 0 0 26px; height: 26px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; color: #9a8ee5; font-size: 8px; }
+  .scene-list > button > span:last-child { min-width: 0; }
+  .scene-list strong, .scene-list small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scene-list strong { font-size: 9px; }
+  .scene-list small { margin-top: 3px; color: #686b79; font-size: 7px; }
+  .scene-list > p { padding: 15px 12px; color: #676a78; font-size: 9px; }
+  .scene-workspace { min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
+  .scene-form { padding: 13px 15px 10px; border-bottom: 1px solid var(--line); background: #161720; }
+  .scene-form-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  h3 { margin: 3px 0 0; font-size: 13px; }
+  .heading-actions { display: flex; gap: 5px; }
+  .heading-actions button, .node-toolbar button, .subheading button, .blank button { min-height: 27px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: #aaa6c3; background: #1c1d27; cursor: pointer; font-size: 8px; }
+  button.save { border-color: transparent; color: white; background: #7767df; }
+  button.danger { color: #d99595; background: rgba(195,81,81,.08); }
+  .scene-fields { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+  label { display: block; color: #aaaeba; font-size: 8px; font-weight: 600; }
+  input, select, textarea { width: 100%; margin-top: 5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; outline: 0; color: #ececf2; background: #101118; font: inherit; font-size: 9px; }
+  input, select { height: 32px; }
+  textarea { resize: vertical; line-height: 1.6; }
+  input:focus, select:focus, textarea:focus { border-color: rgba(141,124,255,.6); }
+  .node-workspace { min-height: 0; display: grid; grid-template-columns: 165px 1fr; }
+  .node-list { min-width: 0; overflow: auto; border-right: 1px solid var(--line); background: #111219; }
+  .node-add { display: grid; grid-template-columns: 1fr 30px; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+  .node-add select { margin: 0; }
+  .node-add button { border: 1px solid var(--line); border-radius: 7px; color: #cbc4ff; background: #1e1f29; cursor: pointer; }
+  .node-list > button { width: 100%; display: flex; gap: 7px; padding: 9px; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); text-align: left; background: transparent; cursor: pointer; }
+  .node-list > button.active { background: rgba(124,106,226,.12); }
+  .node-list > button > span:first-child { flex: 0 0 19px; height: 19px; display: grid; place-items: center; border-radius: 5px; color: #8277c5; background: rgba(124,106,226,.1); font-size: 7px; }
+  .node-list > button > span:last-child { min-width: 0; }
+  .node-list strong, .node-list small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .node-list strong { font-size: 8px; }
+  .node-list small { margin-top: 3px; color: #626572; font-size: 7px; }
+  .node-list > p { padding: 12px; color: #666977; font-size: 8px; line-height: 1.6; }
+  .node-editor { min-width: 0; overflow: auto; padding: 12px 14px 20px; }
+  .node-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+  .node-toolbar code { display: block; max-width: 200px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; color: #5e616e; font-size: 7px; }
+  .node-toolbar > div:last-child { display: flex; gap: 4px; }
+  .subheading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .subheading strong { font-size: 9px; }
+  .choice-card { margin-bottom: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #15161e; }
+  .choice-card label { margin-bottom: 8px; }
+  .choice-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; color: #777a89; font-size: 7px; letter-spacing: .12em; }
+  .choice-title button, .effect-row > button { border: 0; color: #b97f7f; background: transparent; cursor: pointer; }
+  label.check { display: flex; align-items: center; gap: 6px; color: #858896; font-weight: 400; }
+  label.check input { width: auto; height: auto; margin: 0; }
+  .condition-row { display: grid; grid-template-columns: 1.3fr .55fr 1fr; gap: 5px; margin: -2px 0 8px; }
+  .condition-row input, .condition-row select, .effect-row input, .effect-row select { margin: 0; }
+  .effects { margin-top: 8px; color: #898c99; }
+  .effect-row { display: grid; grid-template-columns: 1.25fr .72fr 1fr 22px; gap: 5px; margin-bottom: 6px; }
+  .hint { color: #6d707d; font-size: 8px; }
+  .blank { height: 100%; display: grid; place-items: center; align-content: center; text-align: center; }
+  .blank > span { width: 42px; height: 42px; display: grid; place-items: center; margin-bottom: 11px; border-radius: 12px; color: #a99cff; background: rgba(124,106,226,.13); }
+  .blank strong { font-size: 12px; }
+  .blank p { max-width: 260px; margin: 6px 0 12px; color: #737684; font-size: 9px; line-height: 1.6; }
+</style>

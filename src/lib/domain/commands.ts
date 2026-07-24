@@ -4,7 +4,10 @@ import type {
   Project,
   ProjectSettings,
   Scene,
+  VariableCondition,
   VariableDefinition,
+  VariableEffect,
+  VariableValue,
 } from "./types";
 
 export type ProjectCommand =
@@ -78,6 +81,8 @@ export function applyProjectCommand(
         return invalid("シーンのIDとタイトルは必須です。");
       }
       upsert(project.story.scenes, structuredClone(scene));
+      const sceneError = validateScene(project, scene);
+      if (sceneError) return { ok: false, error: sceneError };
       break;
     }
 
@@ -99,6 +104,10 @@ export function applyProjectCommand(
         return invalid("変数の型と初期値の型が一致しません。");
       }
       upsert(project.variables, structuredClone(variable));
+      for (const scene of project.story.scenes) {
+        const sceneError = validateScene(project, scene);
+        if (sceneError) return { ok: false, error: sceneError };
+      }
       break;
     }
 
@@ -129,6 +138,110 @@ export function applyProjectCommand(
 
   project.updatedAt = now;
   return { ok: true, project };
+}
+
+function validateScene(project: Project, scene: Scene): CommandError | null {
+  if (
+    scene.backgroundAssetId &&
+    !project.assets.some(
+      (asset) => asset.id === scene.backgroundAssetId && asset.type === "background",
+    )
+  ) {
+    return invalidError("シーンの背景アセットが存在しないか、種別が一致しません。");
+  }
+  if (
+    scene.bgmAssetId &&
+    !project.assets.some((asset) => asset.id === scene.bgmAssetId && asset.type === "bgm")
+  ) {
+    return invalidError("シーンのBGMアセットが存在しないか、種別が一致しません。");
+  }
+
+  const nodeIds = new Set<string>();
+  for (const node of scene.nodes) {
+    if (isBlank(node.id) || nodeIds.has(node.id)) {
+      return invalidError("Node IDは空にできず、シーン内で重複できません。");
+    }
+    nodeIds.add(node.id);
+
+    if (node.type === "dialogue") {
+      if (!project.characters.some((character) => character.id === node.characterId)) {
+        return invalidError("台詞の話者がProjectに存在しません。");
+      }
+      if (
+        node.voiceAssetId &&
+        !project.assets.some(
+          (asset) => asset.id === node.voiceAssetId && asset.type === "voice",
+        )
+      ) {
+        return invalidError("台詞のVoiceアセットが存在しないか、種別が一致しません。");
+      }
+    }
+
+    if (node.type === "choice") {
+      const choiceIds = new Set<string>();
+      for (const choice of node.choices) {
+        if (isBlank(choice.id) || isBlank(choice.label) || choiceIds.has(choice.id)) {
+          return invalidError("選択肢のIDと表示文は必須で、IDはNode内で重複できません。");
+        }
+        choiceIds.add(choice.id);
+        if (!project.story.scenes.some((candidate) => candidate.id === choice.targetSceneId)) {
+          return invalidError(`選択肢「${choice.label}」の遷移先シーンが存在しません。`);
+        }
+        if (choice.condition) {
+          const conditionError = validateCondition(project, choice.condition);
+          if (conditionError) return conditionError;
+        }
+        for (const effect of choice.effects ?? []) {
+          const effectError = validateEffect(project, effect);
+          if (effectError) return effectError;
+        }
+      }
+    }
+
+    if (node.type === "command") {
+      for (const effect of node.effects) {
+        const effectError = validateEffect(project, effect);
+        if (effectError) return effectError;
+      }
+    }
+  }
+  return null;
+}
+
+function validateCondition(
+  project: Project,
+  condition: VariableCondition,
+): CommandError | null {
+  const variable = project.variables.find(
+    (candidate) => candidate.id === condition.variableId,
+  );
+  if (!variable) return invalidError("条件が参照する変数がProjectに存在しません。");
+  if (!matchesType(variable.type, condition.value)) {
+    return invalidError("条件値の型が変数定義と一致しません。");
+  }
+  if (!["eq", "neq"].includes(condition.operator) && variable.type !== "number") {
+    return invalidError("大小比較はnumber変数でのみ使用できます。");
+  }
+  return null;
+}
+
+function validateEffect(project: Project, effect: VariableEffect): CommandError | null {
+  const variable = project.variables.find((candidate) => candidate.id === effect.variableId);
+  if (!variable) return invalidError("変数操作が参照する変数がProjectに存在しません。");
+  if (!matchesType(variable.type, effect.value)) {
+    return invalidError("変数操作の値の型が変数定義と一致しません。");
+  }
+  if (effect.operation !== "set" && variable.type !== "number") {
+    return invalidError("addとsubtractはnumber変数でのみ使用できます。");
+  }
+  return null;
+}
+
+function matchesType(
+  type: VariableDefinition["type"],
+  value: VariableValue,
+): boolean {
+  return typeof value === type;
 }
 
 function deleteEntity(
@@ -221,4 +334,8 @@ function notFound(message: string): CommandResult {
 
 function inUse(message: string): CommandError {
   return { code: "ENTITY_IN_USE", message };
+}
+
+function invalidError(message: string): CommandError {
+  return { code: "INVALID_VALUE", message };
 }

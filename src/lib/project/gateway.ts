@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { assertProject } from "../domain/schema";
 import { createBlankProject } from "../domain/project";
-import type { Project } from "../domain/types";
+import type { Project, RuntimeState, VariableValue } from "../domain/types";
 import type {
   AutosaveReceipt,
   CreateProjectRequest,
@@ -10,6 +10,9 @@ import type {
   ProjectGateway,
   ProjectOperationError,
   ProjectSession,
+  RuntimeLoadRequest,
+  RuntimeSaveReceipt,
+  RuntimeSaveRequest,
   SaveProjectRequest,
 } from "./types";
 
@@ -54,6 +57,14 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null> {
     return invoke("load_asset_thumbnail", { rootPath, relativePath });
+  }
+
+  async saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt> {
+    return invoke("save_runtime_state", { request });
+  }
+
+  async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
+    return assertRuntimeState(await invoke("load_runtime_state", { request }));
   }
 }
 
@@ -119,6 +130,21 @@ export class BrowserProjectGateway implements ProjectGateway {
   async loadAssetThumbnail(_rootPath: string, _relativePath: string): Promise<string | null> {
     return null;
   }
+
+  async saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt> {
+    if (!this.records.has(mainKey(request.rootPath))) {
+      throw operationError("PROJECT_NOT_FOUND", "保存先のプロジェクトが見つかりません。");
+    }
+    const state = assertRuntimeState(request.state);
+    this.records.set(runtimeKey(request.rootPath, request.slot), JSON.stringify(state));
+    return { slot: request.slot, savedAt: new Date().toISOString() };
+  }
+
+  async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
+    const raw = this.records.get(runtimeKey(request.rootPath, request.slot));
+    if (!raw) throw operationError("SAVE_NOT_FOUND", "クイックセーブがありません。");
+    return assertRuntimeState(JSON.parse(raw));
+  }
 }
 
 export function normalizeProjectError(error: unknown): ProjectOperationError {
@@ -157,6 +183,10 @@ function autosaveKey(rootPath: string): string {
   return `${rootPath}::autosave`;
 }
 
+function runtimeKey(rootPath: string, slot: string): string {
+  return `${rootPath}::runtime::${slot}`;
+}
+
 function slug(value: string): string {
   const normalized = value
     .trim()
@@ -168,4 +198,43 @@ function slug(value: string): string {
 
 function operationError(code: string, message: string): ProjectOperationError {
   return { code, message };
+}
+
+function assertRuntimeState(input: unknown): RuntimeState {
+  if (typeof input !== "object" || input === null) {
+    throw operationError("INVALID_RUNTIME_STATE", "Runtime Stateの形式が不正です。");
+  }
+  const state = input as Partial<RuntimeState>;
+  if (
+    typeof state.currentSceneId !== "string" ||
+    !Number.isInteger(state.nodeIndex) ||
+    (state.nodeIndex ?? -1) < 0 ||
+    !isVariableRecord(state.variables) ||
+    !Array.isArray(state.history) ||
+    state.history.some(
+      (entry) =>
+        typeof entry !== "object" ||
+        entry === null ||
+        typeof entry.sceneId !== "string" ||
+        typeof entry.nodeId !== "string" ||
+        typeof entry.text !== "string" ||
+        (entry.characterId !== undefined && typeof entry.characterId !== "string"),
+    )
+  ) {
+    throw operationError("INVALID_RUNTIME_STATE", "Runtime Stateの形式が不正です。");
+  }
+  return structuredClone(state as RuntimeState);
+}
+
+function isVariableRecord(input: unknown): input is Record<string, VariableValue> {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    Object.values(input).every(
+      (value) =>
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean",
+    )
+  );
 }

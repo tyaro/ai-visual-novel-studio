@@ -1,0 +1,293 @@
+<script lang="ts">
+  import type { Project, RuntimeState } from "../domain/types";
+  import type { ProjectGateway } from "../project/types";
+  import {
+    advanceRuntime,
+    chooseRuntimeChoice,
+    createRuntimeState,
+    getRuntimeFrame,
+    resumeRuntimeState,
+    type RuntimeFrame,
+    type RuntimeResult,
+  } from "../runtime/engine";
+
+  export let project: Project;
+  export let rootPath: string | null;
+  export let gateway: ProjectGateway;
+  export let thumbnails: Record<string, string>;
+  export let onnotify: (message: string, kind: "success" | "error") => void;
+
+  let runtimeState: RuntimeState | null = null;
+  let runtimeRevision = "";
+  let runtimeMessage = "開始ボタンで最初から試遊できます。";
+  let saveBusy = false;
+
+  $: if (runtimeState && runtimeRevision !== project.updatedAt) {
+    runtimeState = null;
+    runtimeRevision = project.updatedAt;
+    runtimeMessage = "Projectが変更されたためプレビューをリセットしました。";
+  }
+  $: frameResult = runtimeState ? getRuntimeFrame(project, runtimeState) : null;
+  $: frame = frameResult?.ok ? frameResult.value : null;
+  $: activeSceneId = runtimeState?.currentSceneId ?? project.story.startSceneId;
+  $: activeScene = project.story.scenes.find((scene) => scene.id === activeSceneId);
+  $: backgroundAsset = project.assets.find(
+    (asset) => asset.id === activeScene?.backgroundAssetId,
+  );
+  $: backgroundUrl = backgroundAsset ? thumbnails[backgroundAsset.id] : undefined;
+  $: speaker =
+    frame?.type === "text" && frame.characterId
+      ? project.characters.find((character) => character.id === frame.characterId)?.name
+      : undefined;
+
+  function startRuntime(): void {
+    acceptState(createRuntimeState(project), "Runtimeを開始しました。");
+  }
+
+  function advance(): void {
+    if (!runtimeState) {
+      startRuntime();
+      return;
+    }
+    acceptState(advanceRuntime(project, runtimeState));
+  }
+
+  function choose(choiceId: string): void {
+    if (!runtimeState) return;
+    acceptState(chooseRuntimeChoice(project, runtimeState, choiceId));
+  }
+
+  function acceptState(result: RuntimeResult<RuntimeState>, message?: string): void {
+    if (!result.ok) {
+      runtimeMessage = result.error.message;
+      onnotify(result.error.message, "error");
+      return;
+    }
+    runtimeState = result.value;
+    runtimeRevision = project.updatedAt;
+    if (message) runtimeMessage = message;
+  }
+
+  async function quickSave(): Promise<void> {
+    if (!runtimeState) {
+      onnotify("先にRuntimeを開始してください。", "error");
+      return;
+    }
+    if (!rootPath) {
+      onnotify("Runtimeを保存するには、先にProjectを新規作成または開いてください。", "error");
+      return;
+    }
+    saveBusy = true;
+    try {
+      const receipt = await gateway.saveRuntimeState({
+        rootPath,
+        slot: "quick",
+        state: structuredClone(runtimeState),
+      });
+      runtimeMessage = `${formatTime(receipt.savedAt)} にクイックセーブしました。`;
+      onnotify("Runtimeをクイックセーブしました。", "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      runtimeMessage = message;
+      onnotify(message, "error");
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  async function quickLoad(): Promise<void> {
+    if (!rootPath) {
+      onnotify("Runtimeをロードするには、先にProjectを新規作成または開いてください。", "error");
+      return;
+    }
+    saveBusy = true;
+    try {
+      const loaded = await gateway.loadRuntimeState({ rootPath, slot: "quick" });
+      const resumed = resumeRuntimeState(project, loaded);
+      if (!resumed.ok) throw resumed.error;
+      runtimeState = resumed.value;
+      runtimeRevision = project.updatedAt;
+      runtimeMessage = "クイックセーブから再開しました。";
+      onnotify("クイックセーブをロードしました。", "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      runtimeMessage = message;
+      onnotify(message, "error");
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  function resetRuntime(): void {
+    runtimeState = null;
+    runtimeRevision = project.updatedAt;
+    runtimeMessage = "Runtimeをリセットしました。";
+  }
+
+  function errorMessage(error: unknown): string {
+    if (typeof error === "object" && error !== null && "message" in error) {
+      return String(error.message);
+    }
+    return String(error);
+  }
+
+  function formatTime(value: string): string {
+    return new Intl.DateTimeFormat("ja-JP", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(new Date(value));
+  }
+
+  function variableLabel(id: string): string {
+    return project.variables.find((variable) => variable.id === id)?.name ?? id;
+  }
+</script>
+
+<section class="panel preview-panel" aria-label="Runtimeプレビュー">
+  <div class="panel-heading preview-heading">
+    <div>
+      <p class="section-kicker">RUNTIME PREVIEW</p>
+      <h2>{frame?.sceneTitle ?? activeScene?.title ?? "開始シーンを設定してください"}</h2>
+    </div>
+    <div class="preview-tools">
+      <span>{project.settings.gameWidth} × {project.settings.gameHeight}</span>
+      <span class:running={runtimeState} class="runtime-pill">{runtimeState ? "RUNNING" : "READY"}</span>
+    </div>
+  </div>
+
+  <div class="preview-frame">
+    <div
+      class:empty={!activeScene}
+      class:has-background={Boolean(backgroundUrl)}
+      class="stage"
+      style:background-image={backgroundUrl ? `linear-gradient(rgba(15,12,23,.2), rgba(15,12,23,.38)), url("${backgroundUrl}")` : undefined}
+    >
+      <div class="sun-glow"></div>
+      <div class="window-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="desk-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+      {#if activeScene}
+        <div class="character-silhouette" aria-hidden="true"><span class="head"></span><span class="body"></span></div>
+        <div class="scene-label">{frame?.sceneTitle ?? activeScene.title}</div>
+        {#if frame?.type === "choice"}
+          <div class="choice-box">
+            <strong>選択してください</strong>
+            {#each frame.choices as choice (choice.id)}
+              <button type="button" onclick={() => choose(choice.id)}>{choice.label}<span>›</span></button>
+            {:else}
+              <p>条件を満たす選択肢がありません。</p>
+            {/each}
+          </div>
+        {:else if frame?.type === "end"}
+          <div class="ending-card">
+            <span>THE END</span>
+            <strong>{frame.endingName ?? (frame.implicit ? "シーン終了" : "物語の終わり")}</strong>
+            <button type="button" onclick={startRuntime}>最初から</button>
+          </div>
+        {:else if frame?.type === "text"}
+          <button class="novel-box" type="button" onclick={advance} aria-label="次のテキストへ">
+            {#if speaker}<strong>{speaker}</strong>{/if}
+            <p>{frame.text || "（テキスト未入力）"}</p>
+            <span class="continue-mark">◆</span>
+          </button>
+        {:else}
+          <div class="ready-card">
+            <span>✦</span><strong>Runtime Preview</strong><p>開始シーンから分岐と変数操作を試せます。</p>
+            <button type="button" onclick={startRuntime}>▶ プレビュー開始</button>
+          </div>
+        {/if}
+      {:else}
+        <div class="empty-stage-message"><span>✦</span><strong>開始シーンがありません</strong><p>ストーリー編集でシーンを作り、開始地点に設定してください。</p></div>
+      {/if}
+    </div>
+
+    <div class="preview-controls">
+      <button class="play-button" type="button" onclick={runtimeState ? advance : startRuntime} disabled={!activeScene || frame?.type === "choice" || frame?.type === "end"} aria-label="次へ">
+        {runtimeState ? "▶" : "▷"}
+      </button>
+      <span>{runtimeMessage}</span>
+      <div class="control-spacer"></div>
+      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy}>Save</button>
+      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy}>Load</button>
+      <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
+    </div>
+  </div>
+
+  <div class="runtime-inspector">
+    <div class="project-summary">
+      <div><strong>{project.characters.length}</strong><span>Characters</span></div>
+      <div><strong>{project.story.scenes.length}</strong><span>Scenes</span></div>
+      <div><strong>{runtimeState?.history.length ?? 0}</strong><span>History</span></div>
+      <div><strong>{project.variables.length}</strong><span>Variables</span></div>
+    </div>
+    <div class="variable-monitor">
+      <span>RUNTIME VARIABLES</span>
+      {#if runtimeState && Object.keys(runtimeState.variables).length}
+        {#each Object.entries(runtimeState.variables) as [id, value]}
+          <div><strong>{variableLabel(id)}</strong><code>{String(value)}</code></div>
+        {/each}
+      {:else}
+        <p>{project.variables.length ? "Runtime開始後に現在値を表示します。" : "変数はまだありません。"}</p>
+      {/if}
+    </div>
+  </div>
+</section>
+
+<style>
+  .preview-panel { min-width: 0; background: #111219; padding-bottom: 18px; }
+  .preview-heading { background: var(--panel); }
+  .preview-tools { display: flex; align-items: center; gap: 10px; color: #777a89; font-size: 9px; }
+  .runtime-pill { padding: 4px 7px; border: 1px solid var(--line); border-radius: 99px; color: #727583; font-size: 7px; letter-spacing: .12em; }
+  .runtime-pill.running { color: #a9e1c4; border-color: rgba(105,210,157,.28); background: rgba(76,163,119,.08); }
+  .preview-frame { margin: 22px 26px 0; border: 1px solid rgba(255,255,255,.11); border-radius: 11px; overflow: hidden; background: #0b0c11; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
+  .stage { position: relative; min-height: 365px; overflow: hidden; background: linear-gradient(160deg, #794f61 0%, #ba766d 35%, #d49b78 58%, #634958 100%); background-size: cover; background-position: center; }
+  .stage::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(30,28,44,.5), transparent 42%, rgba(66,37,46,.16)), repeating-linear-gradient(0deg, transparent 0 58px, rgba(255,255,255,.035) 59px 60px); }
+  .stage.has-background .sun-glow, .stage.has-background .window-grid, .stage.has-background .desk-lines { display: none; }
+  .stage.empty::after { content: ""; position: absolute; inset: 0; background: rgba(17,18,25,.56); backdrop-filter: blur(3px); }
+  .sun-glow { position: absolute; width: 280px; height: 280px; border-radius: 50%; top: -80px; right: 3%; background: radial-gradient(circle, rgba(255,226,160,.85), rgba(255,175,112,.35) 38%, transparent 70%); filter: blur(3px); }
+  .window-grid { position: absolute; inset: 28px 4% 80px 34%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; transform: perspective(500px) rotateY(-4deg); }
+  .window-grid i { border: 7px solid rgba(69,53,64,.62); background: linear-gradient(150deg, rgba(255,211,160,.72), rgba(194,107,99,.2)); }
+  .desk-lines { position: absolute; left: -2%; right: -2%; bottom: 12%; display: flex; justify-content: space-around; }
+  .desk-lines i { width: 27%; height: 75px; background: linear-gradient(#6c4950, #3c303b); clip-path: polygon(8% 0, 94% 0, 100% 100%, 0 100%); }
+  .character-silhouette { position: absolute; right: 13%; bottom: 63px; width: 165px; height: 285px; filter: drop-shadow(0 10px 18px rgba(29,20,34,.32)); }
+  .character-silhouette .head { position: absolute; width: 86px; height: 102px; left: 40px; top: 0; border-radius: 48% 52% 45% 45%; background: linear-gradient(140deg, #412b3d, #77505a 40%, #d99b86 41%, #bd806f 73%, #4d3346 74%); }
+  .character-silhouette .body { position: absolute; left: 10px; right: 0; bottom: 0; height: 210px; border-radius: 48% 52% 8% 8%; background: linear-gradient(100deg, #332f47, #61546a 48%, #332f47 49% 64%, #8f635e 65% 68%, #3a334a 69%); clip-path: polygon(24% 0, 75% 0, 100% 100%, 0 100%); }
+  .scene-label { position: absolute; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
+  .novel-box { position: absolute; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
+  .novel-box strong { display: block; color: #d8ccff; font-size: 12px; margin-bottom: 5px; }
+  .novel-box p { margin: 0; color: #f1edf2; font-size: 12px; line-height: 1.8; }
+  .continue-mark { position: absolute; right: 16px; bottom: 13px; color: #c1b5ff; font-size: 8px; }
+  .choice-box { position: absolute; z-index: 2; left: 12%; right: 12%; bottom: 24px; display: grid; gap: 7px; padding: 14px; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; background: rgba(20,18,29,.89); backdrop-filter: blur(13px); }
+  .choice-box > strong { margin-bottom: 2px; color: #d7d1ed; font-size: 10px; }
+  .choice-box button { display: flex; justify-content: space-between; padding: 9px 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 7px; color: #eceaf3; background: rgba(255,255,255,.04); cursor: pointer; font-size: 10px; }
+  .choice-box button:hover { border-color: rgba(141,124,255,.55); background: rgba(124,106,226,.16); }
+  .choice-box p { margin: 3px 0; color: #d39b9b; font-size: 9px; }
+  .ending-card, .ready-card, .empty-stage-message { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; align-content: center; text-align: center; background: rgba(17,14,25,.34); }
+  .ending-card > span { color: #bab1e8; font-size: 8px; letter-spacing: .35em; }
+  .ending-card strong { margin: 7px 0 15px; font-size: 18px; }
+  .ending-card button, .ready-card button { min-height: 32px; padding: 0 13px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; color: white; background: rgba(124,106,226,.72); cursor: pointer; font-size: 9px; }
+  .ready-card > span, .empty-stage-message > span { width: 43px; height: 43px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 13px; color: #b8adff; background: rgba(123,104,226,.18); }
+  .ready-card strong, .empty-stage-message strong { font-size: 13px; }
+  .ready-card p, .empty-stage-message p { margin: 6px 0 13px; color: #aaa5b1; font-size: 9px; }
+  .preview-controls { min-height: 45px; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: #8c8f9d; font-size: 8px; }
+  .preview-controls > button { min-height: 25px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; color: #9993bd; background: #171820; cursor: pointer; font-size: 8px; }
+  .preview-controls > button:disabled { opacity: .35; }
+  .preview-controls .play-button { width: 25px; padding: 0; border: 0; color: #dcd7ff; background: rgba(129,111,229,.2); }
+  .control-spacer { flex: 1; }
+  .runtime-inspector { display: grid; grid-template-columns: 1fr 190px; gap: 10px; margin: 13px 26px 0; }
+  .project-summary { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .project-summary div { display: flex; align-items: baseline; gap: 5px; padding: 9px; background: #16171f; border-right: 1px solid var(--line); }
+  .project-summary div:last-child { border-right: 0; }
+  .project-summary strong { font-size: 13px; }
+  .project-summary span { color: #777a89; font-size: 7px; text-transform: uppercase; }
+  .variable-monitor { max-height: 75px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #16171f; }
+  .variable-monitor > span { display: block; margin-bottom: 5px; color: #656876; font-size: 7px; letter-spacing: .12em; }
+  .variable-monitor div { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 8px; }
+  .variable-monitor code { color: #ada3e7; }
+  .variable-monitor p { margin: 3px 0 0; color: #696c79; font-size: 7px; }
+  @media (max-width: 620px) {
+    .preview-frame, .runtime-inspector { margin-left: 14px; margin-right: 14px; }
+    .stage { min-height: 300px; }
+    .runtime-inspector { grid-template-columns: 1fr; }
+  }
+</style>

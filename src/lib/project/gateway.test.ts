@@ -23,4 +23,35 @@ describe("BrowserProjectGateway", () => {
     expect(saved.project.description).toBe("未保存の変更");
     expect((await gateway.openProject("browser://last")).recovery).toBeUndefined();
   });
+
+  it("saves and loads runtime state per project", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "Runtimeテスト",
+    });
+    const state = {
+      currentSceneId: "scene-start",
+      nodeIndex: 2,
+      variables: { affection: 3, promised: true },
+      history: [
+        {
+          sceneId: "scene-start",
+          nodeId: "node-1",
+          text: "約束を思い出した。",
+        },
+      ],
+    };
+
+    const receipt = await gateway.saveRuntimeState({
+      rootPath: created.rootPath,
+      slot: "quick",
+      state,
+    });
+
+    expect(receipt.slot).toBe("quick");
+    expect(await gateway.loadRuntimeState({ rootPath: created.rootPath, slot: "quick" })).toEqual(
+      state,
+    );
+  });
 });

@@ -89,6 +89,14 @@ button { color: inherit; }
 .workspace { flex: 1; display: grid; grid-template-columns: minmax(340px, .83fr) minmax(520px, 1.35fr); min-height: 590px; }
 .panel { min-width: 0; background: var(--panel); }
 .chat-panel { display: grid; grid-template-rows: auto 1fr auto; border-right: 1px solid var(--line); }
+.creation-panel { min-height: 0; display: grid; grid-template-rows: auto 1fr; border-right: 1px solid var(--line); }
+.studio-mode-tabs { min-height: 47px; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px; gap: 3px; border-bottom: 1px solid var(--line); background: #111219; }
+.studio-mode-tabs button { display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: 7px; color: #737684; background: transparent; cursor: pointer; font-size: 8px; font-weight: 600; }
+.studio-mode-tabs button span { color: #8479c6; font-size: 9px; }
+.studio-mode-tabs button:hover { color: #b2b4bf; background: rgba(255,255,255,.035); }
+.studio-mode-tabs button.active { color: #e5e1fb; background: rgba(124,106,226,.15); }
+.creation-content { min-height: 0; overflow: hidden; }
+.chat-view { height: 100%; min-height: 0; display: grid; grid-template-rows: auto 1fr auto; }
 .panel-heading { min-height: 72px; padding: 17px 21px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .panel-heading h2, .assets-heading h2 { font-size: 16px; margin: 0; font-weight: 650; }
 .round-button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); background: #1c1d27; border-radius: 8px; cursor: pointer; }
@@ -196,7 +204,7 @@ button { color: inherit; }
 
 @media (max-width: 940px) {
   .workspace { grid-template-columns: 1fr; }
-  .chat-panel { min-height: 600px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .chat-panel, .creation-panel { min-height: 600px; border-right: 0; border-bottom: 1px solid var(--line); }
   .preview-panel { min-height: 590px; }
   .assets-heading { grid-template-columns: 120px 1fr; }
   .import-button { display: none; }

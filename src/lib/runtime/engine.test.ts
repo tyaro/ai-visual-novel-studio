@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { sampleProject } from "../domain/sample-project";
+import type { Project } from "../domain/types";
+import {
+  advanceRuntime,
+  chooseRuntimeChoice,
+  createRuntimeState,
+  getRuntimeFrame,
+  resumeRuntimeState,
+} from "./engine";
+
+function branchingProject(): Project {
+  const project = structuredClone(sampleProject);
+  project.variables = [
+    {
+      id: "affection",
+      name: "好感度",
+      type: "number",
+      initialValue: 0,
+      description: "",
+    },
+  ];
+  project.story.scenes = [
+    {
+      id: "start",
+      title: "開始",
+      nodes: [
+        {
+          id: "gain",
+          type: "command",
+          effects: [{ variableId: "affection", operation: "add", value: 2 }],
+        },
+        { id: "hello", type: "narration", text: "放課後になった。" },
+        {
+          id: "route",
+          type: "choice",
+          choices: [
+            {
+              id: "good",
+              label: "約束を思い出す",
+              targetSceneId: "good-end",
+              condition: { variableId: "affection", operator: "gte", value: 2 },
+              effects: [{ variableId: "affection", operation: "add", value: 1 }],
+            },
+            {
+              id: "hidden",
+              label: "立ち去る",
+              targetSceneId: "bad-end",
+              condition: { variableId: "affection", operator: "lt", value: 2 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "good-end",
+      title: "約束",
+      nodes: [{ id: "end-good", type: "end", endingName: "約束のエンド" }],
+    },
+    {
+      id: "bad-end",
+      title: "別れ",
+      nodes: [{ id: "end-bad", type: "end" }],
+    },
+  ];
+  project.story.startSceneId = "start";
+  return project;
+}
+
+describe("runtime engine", () => {
+  it("initializes variables and automatically executes command nodes", () => {
+    const result = createRuntimeState(branchingProject());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.nodeIndex).toBe(1);
+    expect(result.value.variables.affection).toBe(2);
+  });
+
+  it("records text history, filters choices, applies effects, and ends", () => {
+    const project = branchingProject();
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+
+    const frame = getRuntimeFrame(project, started.value);
+    expect(frame).toMatchObject({
+      ok: true,
+      value: { type: "text", text: "放課後になった。" },
+    });
+
+    const advanced = advanceRuntime(project, started.value);
+    if (!advanced.ok) throw new Error(advanced.error.message);
+    expect(advanced.value.history).toHaveLength(1);
+
+    const choices = getRuntimeFrame(project, advanced.value);
+    expect(choices).toMatchObject({
+      ok: true,
+      value: { type: "choice", choices: [{ id: "good" }] },
+    });
+
+    const chosen = chooseRuntimeChoice(project, advanced.value, "good");
+    if (!chosen.ok) throw new Error(chosen.error.message);
+    expect(chosen.value.variables.affection).toBe(3);
+    expect(chosen.value.currentSceneId).toBe("good-end");
+    expect(getRuntimeFrame(project, chosen.value)).toMatchObject({
+      ok: true,
+      value: { type: "end", endingName: "約束のエンド" },
+    });
+  });
+
+  it("does not mutate state when an unavailable choice is requested", () => {
+    const project = branchingProject();
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    const advanced = advanceRuntime(project, started.value);
+    if (!advanced.ok) throw new Error(advanced.error.message);
+    const before = structuredClone(advanced.value);
+
+    const result = chooseRuntimeChoice(project, advanced.value, "hidden");
+
+    expect(result).toMatchObject({ ok: false, error: { code: "CHOICE_NOT_AVAILABLE" } });
+    expect(advanced.value).toEqual(before);
+  });
+
+  it("validates loaded variable values before resuming", () => {
+    const project = branchingProject();
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+
+    const result = resumeRuntimeState(project, {
+      ...started.value,
+      variables: { affection: "high" },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "VARIABLE_INVALID" } });
+  });
+
+  it("reports a missing start scene", () => {
+    const project = branchingProject();
+    project.story.startSceneId = null;
+
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: false,
+      error: { code: "START_SCENE_MISSING" },
+    });
+  });
+});

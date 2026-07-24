@@ -258,6 +258,25 @@ pub struct ProjectSettings {
     pub window_title: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeState {
+    pub current_scene_id: String,
+    pub node_index: usize,
+    pub variables: std::collections::HashMap<String, VariableValue>,
+    pub history: Vec<RuntimeHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeHistoryEntry {
+    pub scene_id: String,
+    pub node_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_id: Option<String>,
+    pub text: String,
+}
+
 pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
 

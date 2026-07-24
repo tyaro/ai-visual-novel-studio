@@ -1,4 +1,4 @@
-import type { Asset, AssetType, Project } from "../domain/types";
+import type { Asset, AssetType, Project, RuntimeState } from "../domain/types";
 
 export interface RecoveryInfo {
   savedAt: string;
@@ -37,6 +37,22 @@ export interface ImportAssetRequest {
   assetType: AssetType;
 }
 
+export interface RuntimeSaveRequest {
+  rootPath: string;
+  slot: string;
+  state: RuntimeState;
+}
+
+export interface RuntimeLoadRequest {
+  rootPath: string;
+  slot: string;
+}
+
+export interface RuntimeSaveReceipt {
+  slot: string;
+  savedAt: string;
+}
+
 export interface ProjectGateway {
   readonly native: boolean;
   createProject(request: CreateProjectRequest): Promise<ProjectSession>;
@@ -47,6 +63,8 @@ export interface ProjectGateway {
   discardRecovery(rootPath: string): Promise<void>;
   importAsset(request: ImportAssetRequest): Promise<ImportedAsset>;
   loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
+  saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt>;
+  loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState>;
 }
 
 export interface ProjectOperationError {

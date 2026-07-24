@@ -2,9 +2,9 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-現在はM1「ローカルプロジェクト」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品作成・保存・再オープン、アセット取込、自動保存と復旧を含みます。AIプロバイダー接続とゲーム書き出しは未実装です。
+現在はM2「制作フロー」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、クイックセーブ/ロードを含みます。AIプロバイダー接続とゲーム書き出しは未実装です。
 
-## M1でできること
+## できること
 
 - 任意の親フォルダ配下に新しい作品を作成する
 - `project.json` を検証して開く・保存する
@@ -13,6 +13,11 @@ AIとの対話だけでビジュアルノベルを制作し、Windows向けに�
 - Project Command適用後に自動保存する
 - 正本より新しい自動保存を復旧または破棄する
 - RustとTypeScriptで `schemas/project-v1.schema.json` を共有する
+- キャラクターのプロフィールと特徴を編集する
+- シーンへナレーション、台詞、選択肢、変数操作、終了を配置する
+- string、number、boolean変数と条件・効果を編集する
+- 開始シーンから分岐を試遊し、台詞履歴と変数値を確認する
+- Runtimeをクイックセーブし、Projectごとにロードして再開する
 
 ## 必要な環境
 
@@ -55,6 +60,9 @@ my-novel/
 ├─ project.json
 ├─ .autosave/
 │  └─ project.autosave.json
+├─ .runtime/
+│  └─ saves/
+│     └─ quick.json
 └─ assets/
    ├─ .thumbnails/
    ├─ backgrounds/
@@ -68,4 +76,5 @@ my-novel/
 - [プロダクト設計 v0.1](docs/design/00-product-design-v0.1.md)
 - [ドメインモデルとAI Command設計 v0.1](docs/design/01-domain-and-command-design-v0.1.md)
 - [ローカルプロジェクト・ストレージ設計 v0.1](docs/design/02-local-project-storage-v0.1.md)
+- [制作フロー・Runtime設計 v0.1](docs/design/03-production-flow-runtime-v0.1.md)
 - [MVPロードマップ](docs/roadmap.md)
