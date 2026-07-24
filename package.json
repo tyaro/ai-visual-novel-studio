@@ -11,6 +11,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "release:verify": "node scripts/verify-release.mjs",
+    "release:windows": "node scripts/release-windows.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

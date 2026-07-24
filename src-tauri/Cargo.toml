@@ -5,6 +5,7 @@ description = "AI-powered visual novel creation studio"
 authors = ["AI Visual Novel Studio contributors"]
 edition = "2021"
 rust-version = "1.77.2"
+default-run = "ai-visual-novel-studio"
 
 [lib]
 name = "ai_visual_novel_studio_lib"

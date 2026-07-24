@@ -1,0 +1,71 @@
+# Windowsエディターのリリース手順
+
+## 対象成果物
+
+AI Visual Novel Studio v0.1は、Windows 10/11 x64向けのNSISセットアップ実行ファイルとして配布する。
+
+```text
+artifacts/windows/<version>/
+├── AI Visual Novel Studio_<version>_x64-setup.exe
+└── release-manifest.json
+```
+
+`release-manifest.json`には、対象version、Git revision、ファイルサイズ、SHA-256、署名状態を記録する。`artifacts/`はGit管理しない。
+
+## 前提
+
+- Node.js 22以降
+- pnpm 10以降
+- Rust stable
+- Microsoft C++ Build Tools
+- インターネット接続
+- コミット済みで変更のないGit作業ツリー
+
+WebView2がない環境では、インストーラーがMicrosoftのbootstrapperを取得する。Windows 10/11では通常、WebView2 RuntimeがOSとともに提供される。
+
+## 設定だけを検証する
+
+```powershell
+pnpm release:verify
+```
+
+次のversionが一致すること、エディター本体がCargoの既定binaryであること、NSIS設定を検証する。
+
+- `package.json`
+- `src-tauri/Cargo.toml`
+- `src-tauri/tauri.conf.json`
+
+## インストーラーを生成する
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm release:windows
+```
+
+`release:windows`は次を順に実行する。
+
+1. Git作業ツリーがクリーンであることを確認する。
+2. Svelte / TypeScript検査とフロントエンドテストを実行する。
+3. Rustテストを実行する。
+4. 共有Schemaを再生成し、差分がないことを確認する。
+5. Tauri release版とNSISインストーラーをビルドする。
+6. インストーラーを`artifacts/windows/<version>/`へコピーする。
+7. SHA-256付きmanifestを生成する。
+
+失敗時は非0で終了し、新しいmanifestは生成しない。再実行時は、同じversionのインストーラーとmanifestだけを置き換える。
+
+## スモークテスト
+
+インストーラー生成後、まず未インストールのrelease版を起動する。
+
+```powershell
+.\src-tauri\target\release\ai-visual-novel-studio.exe
+```
+
+エディター起動、新規/既存Project、Buildダイアログを確認して終了する。セットアップの対話実行はWindows環境を変更するため、自動リリース処理には含めない。
+
+## 公開前の注意
+
+M5の成果物は未署名である。ブラウザーから取得した場合はMicrosoft Defender SmartScreenの警告が表示される可能性がある。一般公開用ビルドではコード署名証明書を準備し、署名済みのアプリ本体とインストーラーを生成してから配布する。
+
+versionを上げるときは、3つのversionを同時に更新し、全検査とスモークテストを再実行する。

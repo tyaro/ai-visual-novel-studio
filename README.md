@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-MVPのM4「配布」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、Windows向け`Game.exe`書き出しを含みます。
+MVPのM4「配布」とM5「Windowsエディターリリース」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、Windows向け`Game.exe`書き出し、NSISインストーラー生成を含みます。
 
 ## できること
 
@@ -67,6 +67,18 @@ pnpm tauri dev
 
 同名の成果物は上書きせず連番にします。配布先では`Game.exe`と`game`フォルダを分離しないでください。Windows 10/11とMicrosoft Edge WebView2 Runtimeを前提とします。
 
+## WindowsエディターのRelease
+
+コミット済みで変更のないGit作業ツリーから、検査済みのNSISインストーラーとSHA-256 manifestを生成します。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm release:verify
+pnpm release:windows
+```
+
+成果物は`artifacts/windows/<version>/`に生成されます。M5の成果物は未署名なので、一般公開前にコード署名が必要です。詳しい手順は[Windowsエディターのリリース手順](docs/releases/windows.md)を参照してください。
+
 ## 検証
 
 ```powershell
@@ -109,4 +121,6 @@ my-novel/
 - [制作フロー・Runtime設計 v0.1](docs/design/03-production-flow-runtime-v0.1.md)
 - [AI制作支援設計 v0.1](docs/design/04-ai-assistance-v0.1.md)
 - [Windows配布設計 v0.1](docs/design/05-windows-distribution-v0.1.md)
+- [Windowsエディター配布設計 v0.1](docs/design/06-windows-editor-release-v0.1.md)
+- [Windowsエディターのリリース手順](docs/releases/windows.md)
 - [MVPロードマップ](docs/roadmap.md)
