@@ -4,6 +4,8 @@ import { createBlankProject } from "../domain/project";
 import type { Project, RuntimeState, VariableValue } from "../domain/types";
 import type {
   AutosaveReceipt,
+  BuildReceipt,
+  BuildWindowsGameRequest,
   CreateProjectRequest,
   ImportAssetRequest,
   ImportedAsset,
@@ -65,6 +67,10 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
     return assertRuntimeState(await invoke("load_runtime_state", { request }));
+  }
+
+  async buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt> {
+    return invoke<BuildReceipt>("build_windows_game", { request });
   }
 }
 
@@ -144,6 +150,10 @@ export class BrowserProjectGateway implements ProjectGateway {
     const raw = this.records.get(runtimeKey(request.rootPath, request.slot));
     if (!raw) throw operationError("SAVE_NOT_FOUND", "クイックセーブがありません。");
     return assertRuntimeState(JSON.parse(raw));
+  }
+
+  async buildWindowsGame(_request: BuildWindowsGameRequest): Promise<BuildReceipt> {
+    throw operationError("TAURI_REQUIRED", "Windows向けBuildはデスクトップアプリで利用できます。");
   }
 }
 

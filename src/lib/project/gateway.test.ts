@@ -54,4 +54,15 @@ describe("BrowserProjectGateway", () => {
       state,
     );
   });
+
+  it("keeps Windows packaging behind the native gateway boundary", async () => {
+    const gateway = new BrowserProjectGateway();
+
+    await expect(
+      gateway.buildWindowsGame({
+        rootPath: "browser://projects/sample",
+        outputParent: "browser://output",
+      }),
+    ).rejects.toMatchObject({ code: "TAURI_REQUIRED" });
+  });
 });

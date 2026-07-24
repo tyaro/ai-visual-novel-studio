@@ -53,6 +53,19 @@ export interface RuntimeSaveReceipt {
   savedAt: string;
 }
 
+export interface BuildWindowsGameRequest {
+  rootPath: string;
+  outputParent: string;
+}
+
+export interface BuildReceipt {
+  outputPath: string;
+  builtAt: string;
+  assetCount: number;
+  sceneCount: number;
+  executableBytes: number;
+}
+
 export interface ProjectGateway {
   readonly native: boolean;
   createProject(request: CreateProjectRequest): Promise<ProjectSession>;
@@ -65,6 +78,7 @@ export interface ProjectGateway {
   loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
   saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt>;
   loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState>;
+  buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt>;
 }
 
 export interface ProjectOperationError {

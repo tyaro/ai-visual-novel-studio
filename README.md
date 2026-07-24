@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-現在はM3「AI制作支援」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案を含みます。Windows向けゲーム書き出しは未実装です。
+MVPのM4「配布」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、Windows向け`Game.exe`書き出しを含みます。
 
 ## できること
 
@@ -23,6 +23,9 @@ AIとの対話だけでビジュアルノベルを制作し、Windows向けに�
 - 適用したAI変更をUndoする
 - 設定矛盾、到達不能シーン、不足アセット、未使用変数を検査する
 - OpenAI APIキーをWindows資格情報マネージャーへ安全に保存する
+- 保存済みProjectと登録アセットをWindows向け作品フォルダへ収集する
+- 編集UIを含まないゲームモードで、背景、立ち絵、BGM、Voice、分岐、Endingを再生する
+- 配布版RuntimeをOSのアプリデータ領域へQuick Saveし、作品ごとに再開する
 
 ## 必要な環境
 
@@ -41,9 +44,28 @@ pnpm tauri dev
 ```
 
 ブラウザー上でUIだけ確認する場合は `pnpm dev` を実行します。
+配布版ゲーム画面のサンプルは `http://localhost:1420/?gameRuntimeDemo=sample` で確認できます。
 ブラウザー版のAIチャットは外部APIへ接続せず、決定的なデモ提案で差分確認フローを再現します。
 
 デスクトップ版のAI設定では、OpenAIの既定モデルに `gpt-5.6-sol`、Ollamaの既定endpointに `http://localhost:11434` を使用します。Ollama endpointはセキュリティのためloopbackだけを許可します。
+
+## Windows向けBuild
+
+1. デスクトップ版でProjectを新規作成または開きます。
+2. 上部の`Build`を押し、出力先親フォルダを選びます。
+3. 生成された`<作品名>-Windows`フォルダを、そのまま配布します。
+
+```text
+<作品名>-Windows/
+├─ Game.exe
+├─ README.txt
+├─ build-manifest.json
+└─ game/
+   ├─ project.json
+   └─ assets/
+```
+
+同名の成果物は上書きせず連番にします。配布先では`Game.exe`と`game`フォルダを分離しないでください。Windows 10/11とMicrosoft Edge WebView2 Runtimeを前提とします。
 
 ## 検証
 
@@ -86,4 +108,5 @@ my-novel/
 - [ローカルプロジェクト・ストレージ設計 v0.1](docs/design/02-local-project-storage-v0.1.md)
 - [制作フロー・Runtime設計 v0.1](docs/design/03-production-flow-runtime-v0.1.md)
 - [AI制作支援設計 v0.1](docs/design/04-ai-assistance-v0.1.md)
+- [Windows配布設計 v0.1](docs/design/05-windows-distribution-v0.1.md)
 - [MVPロードマップ](docs/roadmap.md)

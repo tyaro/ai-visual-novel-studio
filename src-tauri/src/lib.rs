@@ -1,11 +1,15 @@
 mod ai;
+mod builder;
 pub mod domain;
 mod error;
+mod runtime;
 mod storage;
 
 use ai::{AiProposal, GenerateAiProposalRequest};
+use builder::{BuildReceipt, BuildWindowsGameRequest};
 use domain::Project;
 use error::{CommandError, CommandResult};
+use runtime::{GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest, LaunchContext};
 use storage::{
     AutosaveReceipt, CreateProjectRequest, ImportAssetRequest, ImportedAsset, ProjectSession,
     RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest, SaveProjectRequest,
@@ -77,6 +81,37 @@ async fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<domain
 }
 
 #[tauri::command]
+async fn build_windows_game(request: BuildWindowsGameRequest) -> CommandResult<BuildReceipt> {
+    run_blocking(move || builder::build_windows_game(request)).await
+}
+
+#[tauri::command]
+async fn get_launch_context() -> CommandResult<LaunchContext> {
+    run_blocking(runtime::get_launch_context).await
+}
+
+#[tauri::command]
+async fn load_game_asset(relative_path: String) -> CommandResult<String> {
+    run_blocking(move || runtime::load_game_asset(relative_path)).await
+}
+
+#[tauri::command]
+async fn save_game_progress(
+    app: tauri::AppHandle,
+    request: GameProgressRequest,
+) -> CommandResult<GameProgressReceipt> {
+    run_blocking(move || runtime::save_game_progress(&app, request)).await
+}
+
+#[tauri::command]
+async fn load_game_progress(
+    app: tauri::AppHandle,
+    request: GameProgressLoadRequest,
+) -> CommandResult<domain::RuntimeState> {
+    run_blocking(move || runtime::load_game_progress(&app, request)).await
+}
+
+#[tauri::command]
 async fn generate_ai_proposal(request: GenerateAiProposalRequest) -> CommandResult<AiProposal> {
     ai::generate_ai_proposal(request).await
 }
@@ -100,6 +135,10 @@ async fn delete_ai_credential() -> CommandResult<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            runtime::configure_main_window(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             create_project,
             open_project,
@@ -111,6 +150,11 @@ pub fn run() {
             load_asset_thumbnail,
             save_runtime_state,
             load_runtime_state,
+            build_windows_game,
+            get_launch_context,
+            load_game_asset,
+            save_game_progress,
+            load_game_progress,
             generate_ai_proposal,
             set_ai_credential,
             has_ai_credential,

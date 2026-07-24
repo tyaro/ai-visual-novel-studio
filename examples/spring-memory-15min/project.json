@@ -1,0 +1,501 @@
+{
+  "schemaVersion": 1,
+  "id": "project-spring-memory-15min",
+  "title": "春風メモリーズ",
+  "description": "卒業式を明日に控えた放課後、幼なじみと忘れていた約束を探す約15分の学園ノベル。",
+  "createdAt": "2026-07-25T00:00:00.000Z",
+  "updatedAt": "2026-07-25T00:00:00.000Z",
+  "characters": [
+    {
+      "id": "character-kazuki",
+      "name": "一樹",
+      "role": "protagonist",
+      "summary": "卒業後は町を離れる高校三年生。大切なことほど言葉にするのが苦手。",
+      "traits": ["慎重", "聞き上手", "思い出を大切にする"],
+      "portraits": []
+    },
+    {
+      "id": "character-akari",
+      "name": "あかり",
+      "role": "heroine",
+      "summary": "一樹の幼なじみ。明るく振る舞いながら、昔交わした約束を覚えている。",
+      "traits": ["快活", "世話焼き", "少し意地っ張り"],
+      "portraits": []
+    }
+  ],
+  "assets": [],
+  "story": {
+    "startSceneId": "scene-classroom",
+    "scenes": [
+      {
+        "id": "scene-classroom",
+        "title": "第一章　最後の放課後",
+        "nodes": [
+          {
+            "id": "classroom-01",
+            "type": "narration",
+            "text": "三月の風が、少しだけ開いた窓から教室へ入り込み、黒板の端に残った白い粉をさらっていった。明日の卒業式を待つ校舎は、いつもより広く静かに感じられた。"
+          },
+          {
+            "id": "classroom-02",
+            "type": "narration",
+            "text": "机の中を空にしても、三年間が終わった実感は湧かなかった。一樹は使い慣れた椅子に座ったまま、夕焼けに染まるグラウンドをぼんやり眺めていた。"
+          },
+          {
+            "id": "classroom-03",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "やっぱりここにいた。みんな写真を撮りに行ったのに、一樹だけ急にいなくなるんだもん。探す人の身にもなってよね。"
+          },
+          {
+            "id": "classroom-04",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "ごめん。最後にこの教室を見ておきたかったんだ。明日になれば、ここへ入る理由もなくなると思ったら、なんとなく帰れなくてさ。"
+          },
+          {
+            "id": "classroom-05",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "そういうところ、昔から変わらないね。大事なものほど遠くから眺めて、なくなりそうになってから慌てて手を伸ばすところ。"
+          },
+          {
+            "id": "classroom-06",
+            "type": "narration",
+            "text": "あかりは前の席を引き寄せ、背もたれを抱くように座った。笑っているはずなのに、その目は答えを待つようにまっすぐ一樹へ向けられていた。"
+          },
+          {
+            "id": "classroom-07",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "serious",
+            "text": "ねえ。一樹は、十年前に私たちが交わした約束を覚えてる？　この学校のどこかに隠して、卒業の日に開けようって決めたもの。"
+          },
+          {
+            "id": "classroom-08",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "約束……。ごめん、すぐには思い出せない。でも、古い図書室の匂いと、屋上から見た桜だけは頭に浮かぶ。そこに何かある気がする。"
+          },
+          {
+            "id": "classroom-09",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "それだけ覚えているなら十分。日が沈むまで、あと一時間くらい。最後の放課後に、私たちの忘れ物を一緒に探しに行こう。"
+          },
+          {
+            "id": "classroom-10",
+            "type": "narration",
+            "text": "一樹は空になった鞄を肩に掛けた。胸の奥には、名前を思い出せない懐かしさと、明日になれば何かが手遅れになるような焦りが同時に灯っていた。"
+          },
+          {
+            "id": "classroom-choice",
+            "type": "choice",
+            "choices": [
+              {
+                "id": "choice-library",
+                "label": "記憶を辿るため、旧図書室から探す",
+                "targetSceneId": "scene-library",
+                "effects": [
+                  {
+                    "variableId": "memory",
+                    "operation": "add",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "id": "choice-rooftop",
+                "label": "残り時間を優先して、屋上へ向かう",
+                "targetSceneId": "scene-rooftop"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "scene-library",
+        "title": "第二章　ページの間の記憶",
+        "nodes": [
+          {
+            "id": "library-01",
+            "type": "narration",
+            "text": "旧図書室は新校舎への移転後、ほとんど倉庫として使われていた。扉を開けると、乾いた紙と木の棚が混ざった匂いが、しまい込んだ記憶のように流れ出した。"
+          },
+          {
+            "id": "library-02",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "小学生のころ、雨の日はここへ逃げ込んでたよね。一樹は冒険小説ばかり読んで、私は隣で結末を先に言って怒られてた。"
+          },
+          {
+            "id": "library-03",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "思い出した。君が静かにできないから、司書の先生に二人まとめて廊下へ出された。反省文なのに、途中から宝の地図を描いてたっけ。"
+          },
+          {
+            "id": "library-04",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "うん。その地図の最後に、星印を付けた場所があった。図書室のいちばん奥、夕方だけ背表紙が金色に光る本のところ。"
+          },
+          {
+            "id": "library-05",
+            "type": "narration",
+            "text": "二人は傾いた棚を順番に確かめた。卒業生の寄贈本、古い百科事典、ページの外れた詩集。窓から差す光はゆっくり床を横切り、時間の残りを知らせていた。"
+          },
+          {
+            "id": "library-06",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "これじゃないか。『星を待つ町』。表紙は色あせているけど、題名の箔だけ光ってる。子どものころ、何度も借りた覚えがある。"
+          },
+          {
+            "id": "library-07",
+            "type": "narration",
+            "text": "本を開くと、中央のページから四つ折りの紙が落ちた。幼い字で描かれた校舎の地図と、屋上を示す大きな星。その横に短い言葉が並んでいた。"
+          },
+          {
+            "id": "library-08",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "serious",
+            "text": "『離れても、好きなものを好きだと言える二人でいる』。これ、私が書いた字だ。もう半分の紙は一樹が持っていたはずなんだけど。"
+          },
+          {
+            "id": "library-09",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "僕は町を出ることを、まだ君にちゃんと話していなかった。言えば今までの時間まで変わってしまいそうで、何も言わない方が優しいと思ってた。"
+          },
+          {
+            "id": "library-10",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "sad",
+            "text": "知ってたよ。先生から聞いたんじゃなくて、一樹が遠くの学校のパンフレットを見ていたから。知らないふりをするの、けっこう難しかったんだからね。"
+          },
+          {
+            "id": "library-11",
+            "type": "narration",
+            "text": "責める言葉ではなかったからこそ、一樹の胸に深く刺さった。あかりは紙を丁寧に畳むと、泣きそうな顔のまま、いつものように先へ歩き出した。"
+          },
+          {
+            "id": "library-12",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "続きは屋上にある。まだ夕日は沈んでないよ。思い出したことも、言えなかったことも、全部持って行こう。今度こそ置いていかないように。"
+          },
+          {
+            "id": "library-memory",
+            "type": "command",
+            "effects": [
+              {
+                "variableId": "memory",
+                "operation": "add",
+                "value": 1
+              },
+              {
+                "variableId": "promiseFound",
+                "operation": "set",
+                "value": true
+              }
+            ]
+          },
+          {
+            "id": "library-choice",
+            "type": "choice",
+            "choices": [
+              {
+                "id": "choice-to-rooftop",
+                "label": "地図を持って屋上へ向かう",
+                "targetSceneId": "scene-rooftop"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "scene-rooftop",
+        "title": "第三章　夕焼けの屋上",
+        "nodes": [
+          {
+            "id": "rooftop-01",
+            "type": "narration",
+            "text": "屋上へ続く階段には長い影が伸びていた。重い鉄扉を押すと、冷たい風と一緒に、茜色に染まった町の景色が二人を迎えた。"
+          },
+          {
+            "id": "rooftop-02",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "間に合った。ここから見る夕日は、十年前より少し小さく見えるね。私たちの背が伸びたからかな。それとも町が遠くなったのかな。"
+          },
+          {
+            "id": "rooftop-03",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "変わったのは僕たちの方だと思う。知っている道が増えて、選べる未来も増えた。そのぶん、選ばなかったものが目に入るようになった。"
+          },
+          {
+            "id": "rooftop-04",
+            "type": "narration",
+            "text": "フェンスの根元に、錆びた小さな箱が固定されていた。あかりがポケットから古い鍵を出す。鍵穴は一度だけ抵抗し、乾いた音を立てて開いた。"
+          },
+          {
+            "id": "rooftop-05",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "この鍵、ずっと筆箱の奥に入れてた。何の鍵か忘れたふりをしても、捨てることだけはできなかった。今日まで持っていてよかった。"
+          },
+          {
+            "id": "rooftop-06",
+            "type": "narration",
+            "text": "箱の中には、色違いのガラス玉が二つと、短い鉛筆、そして半分に切られた便箋が入っていた。一樹の幼い字は、今よりずっと素直だった。"
+          },
+          {
+            "id": "rooftop-07",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "『怖くても、大事な人には本当のことを話す』。これが僕の書いた約束か。十年も経ったのに、今の僕に必要な言葉そのままだ。"
+          },
+          {
+            "id": "rooftop-08",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "serious",
+            "text": "一樹。町を出ることが嫌なんじゃない。知らない場所へ行く一樹を応援したい。でも、何も言わずに遠くなることだけは、すごく怖かった。"
+          },
+          {
+            "id": "rooftop-09",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "僕も怖かった。夢を話して笑われることより、君に寂しい顔をさせることが怖かった。だから黙った。でもそれは、君を信じていないのと同じだった。"
+          },
+          {
+            "id": "rooftop-10",
+            "type": "narration",
+            "text": "風が二枚の便箋を揺らした。切り口を合わせると、別々だった言葉が一つの文章になる。夕日を受けた紙は、遠い日の手紙のように輝いた。"
+          },
+          {
+            "id": "rooftop-11",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "離れることと、終わることは同じじゃないよ。手紙でも電話でも、たまに帰ってくるでもいい。二人で新しい続け方を決めればいい。"
+          },
+          {
+            "id": "rooftop-12",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "うん。僕は絵本を作る仕事を目指したい。子どものころ、ここで君と読んだ物語みたいに、誰かが大事な言葉を思い出せる本を作りたいんだ。"
+          },
+          {
+            "id": "rooftop-13",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "やっと言ってくれた。私はこの町で美術を学ぶ。いつか一樹が物語を書いたら、最初の一冊は私に絵を描かせて。これは新しい約束ね。"
+          },
+          {
+            "id": "rooftop-14",
+            "type": "narration",
+            "text": "校庭から部活動を終える笛の音が聞こえた。夕日は山の端へ触れようとしている。今なら、胸の奥に残った最後の言葉を選べる気がした。"
+          },
+          {
+            "id": "rooftop-choice",
+            "type": "choice",
+            "choices": [
+              {
+                "id": "choice-promise",
+                "label": "昔の約束を読み上げ、新しい約束を重ねる",
+                "targetSceneId": "scene-true-ending",
+                "condition": {
+                  "variableId": "memory",
+                  "operator": "gte",
+                  "value": 2
+                }
+              },
+              {
+                "id": "choice-truth",
+                "label": "覚えている今の気持ちを、自分の言葉で伝える",
+                "targetSceneId": "scene-open-ending"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "scene-true-ending",
+        "title": "終章　約束の続き",
+        "nodes": [
+          {
+            "id": "true-01",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "離れても、好きなものを好きだと言える二人でいる。怖くても、大事な人には本当のことを話す。僕はもう一度、この約束を守りたい。"
+          },
+          {
+            "id": "true-02",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "今度は十年も箱にしまわないでね。うれしいことも、迷っていることも、その日のうちに半分ずつ持つこと。私からの追加条件です。"
+          },
+          {
+            "id": "true-03",
+            "type": "narration",
+            "text": "二人は便箋の裏に、新しい日付とそれぞれの進路を書いた。幼い約束を消さず、その下へ続けるように、これからの言葉を丁寧に並べた。"
+          },
+          {
+            "id": "true-04",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "最初に作る物語の舞台は、この学校にする。主人公は忘れっぽくて、ヒロインは結末を先に言う。でも最後だけは二人で決めるんだ。"
+          },
+          {
+            "id": "true-05",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "それ、私が悪役みたいじゃない。でも絵は描いてあげる。夕方の教室と、古い図書室と、ここから見える桜を、一枚ずつ。"
+          },
+          {
+            "id": "true-06",
+            "type": "narration",
+            "text": "沈みかけた光の中で、まだ咲いていない桜の枝が風に揺れていた。明日には見えない変化でも、春は確かにそこまで来ている。"
+          },
+          {
+            "id": "true-07",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "卒業式が終わったら、駅まで送るよ。さよならは言わない。その代わり、次のページで会おうって言うことにする。"
+          },
+          {
+            "id": "true-08",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "次のページで会おう。僕が迷ったら、この約束を読み返す。そして完成した最初の本を、必ず君のところへ持って帰る。"
+          },
+          {
+            "id": "true-09",
+            "type": "narration",
+            "text": "鉄扉を閉める前に振り返ると、屋上には二人分の長い影が並んでいた。影は階段へ続き、暗くなる校舎の中へ同じ速さで歩いていった。"
+          },
+          {
+            "id": "true-10",
+            "type": "narration",
+            "text": "忘れていた約束は、過去を取り戻すためのものではなかった。違う未来へ進む二人が、それでも互いを見失わないための、小さな灯りだった。"
+          },
+          {
+            "id": "true-end",
+            "type": "end",
+            "endingName": "True End — 次のページで"
+          }
+        ]
+      },
+      {
+        "id": "scene-open-ending",
+        "title": "終章　春風の向こうへ",
+        "nodes": [
+          {
+            "id": "open-01",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "全部を思い出せなくても、今わかっていることはある。君に黙ったまま町を出たくない。離れても、君と話し続けたい。"
+          },
+          {
+            "id": "open-02",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "gentle",
+            "text": "うん。それが聞けたなら、今日は十分だよ。昔の私たちがどんな言葉を書いたかより、今の一樹が選んだ言葉の方が大切だから。"
+          },
+          {
+            "id": "open-03",
+            "type": "narration",
+            "text": "あかりは箱から青いガラス玉を取り、一樹の手のひらへ置いた。夕日を透かすと、小さな球の中に空と校舎が逆さまに映った。"
+          },
+          {
+            "id": "open-04",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "これは預ける。向こうの町で新しい景色を見つけたら、写真を送って。私もこの赤い方に、こっちの春を映しておくから。"
+          },
+          {
+            "id": "open-05",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "約束する。次に帰ってきたときは、図書室の本も探そう。忘れた部分があるなら、急がず二人で拾い直せばいい。"
+          },
+          {
+            "id": "open-06",
+            "type": "narration",
+            "text": "答えをすべて見つけたわけではない。それでも、言えなかった言葉を一つ渡せたことで、明日へ続く道は昨日よりはっきり見えた。"
+          },
+          {
+            "id": "open-07",
+            "type": "dialogue",
+            "characterId": "character-akari",
+            "expression": "smile",
+            "text": "ほら、もう戻らないと先生に閉め出される。最後の放課後だからって、最後まで私に世話を焼かせないでよね。"
+          },
+          {
+            "id": "open-08",
+            "type": "dialogue",
+            "characterId": "character-kazuki",
+            "text": "それも変わらないな。でも今日は、探しに来てくれてありがとう。君が声をかけなかったら、僕は教室で一人のまま帰っていた。"
+          },
+          {
+            "id": "open-09",
+            "type": "narration",
+            "text": "二人が階段を下りると、春を予告する柔らかな風が廊下を通り抜けた。遠くへ行くことは、同じ物語から消えることではない。"
+          },
+          {
+            "id": "open-10",
+            "type": "narration",
+            "text": "まだ空白のページは多い。だからこそ、これから書く言葉を選べる。青いガラス玉を握りしめ、一樹はあかりと並んで校舎を後にした。"
+          },
+          {
+            "id": "open-end",
+            "type": "end",
+            "endingName": "Open End — 春風の向こうへ"
+          }
+        ]
+      }
+    ]
+  },
+  "variables": [
+    {
+      "id": "memory",
+      "name": "思い出した手がかり",
+      "type": "number",
+      "initialValue": 0,
+      "description": "旧図書室で思い出した約束の手がかり数。"
+    },
+    {
+      "id": "promiseFound",
+      "name": "約束の紙を見つけた",
+      "type": "boolean",
+      "initialValue": false,
+      "description": "旧図書室で約束の半分を見つけたか。"
+    }
+  ],
+  "settings": {
+    "locale": "ja-JP",
+    "gameWidth": 1280,
+    "gameHeight": 720,
+    "textSpeed": 28,
+    "windowTitle": "春風メモリーズ"
+  }
+}

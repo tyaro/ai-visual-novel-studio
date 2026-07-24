@@ -482,7 +482,7 @@ fn runtime_save_path(root: &Path, slot: &str) -> PathBuf {
         .join(format!("{slot}.json"))
 }
 
-fn validate_runtime_slot(slot: &str) -> CommandResult<()> {
+pub(crate) fn validate_runtime_slot(slot: &str) -> CommandResult<()> {
     if slot.is_empty()
         || slot.len() > 32
         || !slot
@@ -497,7 +497,7 @@ fn validate_runtime_slot(slot: &str) -> CommandResult<()> {
     Ok(())
 }
 
-fn validate_runtime_state(project: &Project, state: &RuntimeState) -> CommandResult<()> {
+pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) -> CommandResult<()> {
     let scene = project
         .story
         .scenes
@@ -588,7 +588,7 @@ fn validate_runtime_state(project: &Project, state: &RuntimeState) -> CommandRes
     Ok(())
 }
 
-fn project_root_from_input(input: &Path) -> CommandResult<PathBuf> {
+pub(crate) fn project_root_from_input(input: &Path) -> CommandResult<PathBuf> {
     let canonical = input
         .canonicalize()
         .map_err(|error| CommandError::io("プロジェクトパスを開けません", error))?;
@@ -620,7 +620,7 @@ fn project_root_from_input(input: &Path) -> CommandResult<PathBuf> {
     Ok(root)
 }
 
-fn canonical_directory(path: &Path) -> CommandResult<PathBuf> {
+pub(crate) fn canonical_directory(path: &Path) -> CommandResult<PathBuf> {
     let canonical = path
         .canonicalize()
         .map_err(|error| CommandError::io("保存先フォルダを開けません", error))?;
@@ -634,7 +634,7 @@ fn canonical_directory(path: &Path) -> CommandResult<PathBuf> {
     }
 }
 
-fn read_project_file(path: &Path) -> CommandResult<Project> {
+pub(crate) fn read_project_file(path: &Path) -> CommandResult<Project> {
     let bytes =
         fs::read(path).map_err(|error| CommandError::io("Project JSONを読み込めません", error))?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
@@ -684,7 +684,7 @@ fn validate_or_error(project: &Project) -> CommandResult<()> {
     })
 }
 
-fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CommandResult<()> {
+pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CommandResult<()> {
     let parent = path
         .parent()
         .ok_or_else(|| CommandError::new("WRITE_PATH", "保存先フォルダを取得できません。"))?;

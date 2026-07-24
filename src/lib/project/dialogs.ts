@@ -21,6 +21,15 @@ export async function selectProjectFile(): Promise<string | null> {
   });
 }
 
+export async function selectBuildOutputParent(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return open({
+    title: "Windows作品フォルダの出力先を選択",
+    directory: true,
+    multiple: false,
+  });
+}
+
 export async function selectAssetFiles(assetType: AssetType): Promise<string[]> {
   if (!isTauriRuntime()) return [];
   const selected = await open({

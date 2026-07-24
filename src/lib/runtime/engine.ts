@@ -20,6 +20,8 @@ export type RuntimeFrame =
       nodeId: string;
       text: string;
       characterId?: string;
+      expression?: string;
+      voiceAssetId?: string;
     }
   | {
       type: "choice";
@@ -130,6 +132,8 @@ export function getRuntimeFrame(
       nodeId: node.id,
       text: node.text,
       characterId: node.characterId,
+      expression: node.expression,
+      voiceAssetId: node.voiceAssetId,
     });
   }
 
