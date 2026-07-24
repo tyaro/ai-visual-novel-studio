@@ -39,8 +39,11 @@ function run(command, args, options = {}) {
     const detail = options.capture
       ? [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
       : "";
+    const failureMessage =
+      options.failureMessage ??
+      `${command}が終了コード${result.status}で失敗しました。`;
     throw new Error(
-      `${command}が終了コード${result.status}で失敗しました。${detail ? `\n${detail}` : ""}`,
+      `${failureMessage}${detail ? `\n${detail}` : ""}`,
     );
   }
 
@@ -167,12 +170,6 @@ function main() {
       label: "Git revision取得",
     },
   );
-  const schemaPath = resolve(
-    defaultRepositoryRoot,
-    "schemas",
-    "project-v1.schema.json",
-  );
-  const schemaBefore = sha256(schemaPath);
 
   run("pnpm", ["check"]);
   run("pnpm", ["test"]);
@@ -190,12 +187,23 @@ function main() {
     ],
     { label: "共有Schema再生成" },
   );
-
-  if (sha256(schemaPath) !== schemaBefore) {
-    throw new Error(
-      "共有Schemaが更新されました。差分を確認してコミットしてから再実行してください。",
-    );
-  }
+  run(
+    "git",
+    [
+      "-c",
+      `safe.directory=${safeRepositoryRoot}`,
+      "diff",
+      "--quiet",
+      "--exit-code",
+      "--",
+      "schemas/project-v1.schema.json",
+    ],
+    {
+      failureMessage:
+        "共有Schemaが更新されました。差分を確認してコミットしてから再実行してください。",
+      label: "共有Schema差分確認",
+    },
+  );
 
   run("pnpm", ["tauri", "build", "--bundles", "nsis"]);
   collectArtifact(metadata, sourceRevision);
