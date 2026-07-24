@@ -63,6 +63,31 @@ export function safeGitArguments(repositoryRoot = defaultRepositoryRoot) {
   ];
 }
 
+export function assertCleanRepository(
+  repositoryRoot = defaultRepositoryRoot,
+) {
+  const status = run(
+    "git",
+    [
+      ...safeGitArguments(repositoryRoot),
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+    ],
+    {
+      capture: true,
+      cwd: repositoryRoot,
+      label: "Git作業ツリー確認",
+    },
+  );
+
+  if (status) {
+    throw new Error(
+      `リリースはクリーンなGit作業ツリーから実行してください。\n${status}`,
+    );
+  }
+}
+
 export function currentGitRevision(
   repositoryRoot = defaultRepositoryRoot,
 ) {
