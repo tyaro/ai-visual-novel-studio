@@ -1,0 +1,55 @@
+import type { Asset, AssetType, Project } from "../domain/types";
+
+export interface RecoveryInfo {
+  savedAt: string;
+}
+
+export interface ProjectSession {
+  project: Project;
+  rootPath: string;
+  projectFilePath: string;
+  lastSavedAt: string;
+  recovery?: RecoveryInfo;
+}
+
+export interface AutosaveReceipt {
+  savedAt: string;
+}
+
+export interface ImportedAsset {
+  asset: Asset;
+  thumbnailDataUrl?: string;
+}
+
+export interface CreateProjectRequest {
+  parentPath: string;
+  title: string;
+}
+
+export interface SaveProjectRequest {
+  rootPath: string;
+  project: Project;
+}
+
+export interface ImportAssetRequest {
+  rootPath: string;
+  sourcePath: string;
+  assetType: AssetType;
+}
+
+export interface ProjectGateway {
+  readonly native: boolean;
+  createProject(request: CreateProjectRequest): Promise<ProjectSession>;
+  openProject(path: string): Promise<ProjectSession>;
+  saveProject(request: SaveProjectRequest): Promise<ProjectSession>;
+  autosaveProject(request: SaveProjectRequest): Promise<AutosaveReceipt>;
+  recoverProject(rootPath: string): Promise<Project>;
+  discardRecovery(rootPath: string): Promise<void>;
+  importAsset(request: ImportAssetRequest): Promise<ImportedAsset>;
+  loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
+}
+
+export interface ProjectOperationError {
+  code: string;
+  message: string;
+}

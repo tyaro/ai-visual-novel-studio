@@ -1,0 +1,553 @@
+{
+  "$defs": {
+    "Asset": {
+      "properties": {
+        "durationMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "relativePath": {
+          "type": "string"
+        },
+        "thumbnailRelativePath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/AssetType"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "name",
+        "relativePath"
+      ],
+      "type": "object"
+    },
+    "AssetType": {
+      "enum": [
+        "background",
+        "character",
+        "bgm",
+        "voice"
+      ],
+      "type": "string"
+    },
+    "Character": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "portraits": {
+          "items": {
+            "$ref": "#/$defs/CharacterPortrait"
+          },
+          "type": "array"
+        },
+        "role": {
+          "$ref": "#/$defs/CharacterRole"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "traits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "summary",
+        "traits",
+        "portraits"
+      ],
+      "type": "object"
+    },
+    "CharacterPortrait": {
+      "properties": {
+        "assetId": {
+          "type": "string"
+        },
+        "expression": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression",
+        "assetId"
+      ],
+      "type": "object"
+    },
+    "CharacterRole": {
+      "enum": [
+        "protagonist",
+        "heroine",
+        "hero",
+        "supporting",
+        "narrator"
+      ],
+      "type": "string"
+    },
+    "Choice": {
+      "properties": {
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VariableCondition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effects": {
+          "items": {
+            "$ref": "#/$defs/VariableEffect"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "targetSceneId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "targetSceneId"
+      ],
+      "type": "object"
+    },
+    "ConditionOperator": {
+      "enum": [
+        "eq",
+        "neq",
+        "gt",
+        "gte",
+        "lt",
+        "lte"
+      ],
+      "type": "string"
+    },
+    "ProjectSettings": {
+      "properties": {
+        "gameHeight": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gameWidth": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "locale": {
+          "type": "string"
+        },
+        "textSpeed": {
+          "format": "double",
+          "type": "number"
+        },
+        "windowTitle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locale",
+        "gameWidth",
+        "gameHeight",
+        "textSpeed",
+        "windowTitle"
+      ],
+      "type": "object"
+    },
+    "Scene": {
+      "properties": {
+        "backgroundAssetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bgmAssetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/StoryNode"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "Story": {
+      "properties": {
+        "scenes": {
+          "items": {
+            "$ref": "#/$defs/Scene"
+          },
+          "type": "array"
+        },
+        "startSceneId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scenes"
+      ],
+      "type": "object"
+    },
+    "StoryNode": {
+      "oneOf": [
+        {
+          "properties": {
+            "characterId": {
+              "type": "string"
+            },
+            "expression": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "dialogue",
+              "type": "string"
+            },
+            "voiceAssetId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "characterId",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "narration",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "choices": {
+              "items": {
+                "$ref": "#/$defs/Choice"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "choices"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "effects": {
+              "items": {
+                "$ref": "#/$defs/VariableEffect"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "effects"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "endingName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "VariableCondition": {
+      "properties": {
+        "operator": {
+          "$ref": "#/$defs/ConditionOperator"
+        },
+        "value": {
+          "$ref": "#/$defs/VariableValue"
+        },
+        "variableId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "variableId",
+        "operator",
+        "value"
+      ],
+      "type": "object"
+    },
+    "VariableDefinition": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "initialValue": {
+          "$ref": "#/$defs/VariableValue"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/VariableType"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "initialValue",
+        "description"
+      ],
+      "type": "object"
+    },
+    "VariableEffect": {
+      "properties": {
+        "operation": {
+          "$ref": "#/$defs/VariableOperation"
+        },
+        "value": {
+          "$ref": "#/$defs/VariableValue"
+        },
+        "variableId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "variableId",
+        "operation",
+        "value"
+      ],
+      "type": "object"
+    },
+    "VariableOperation": {
+      "enum": [
+        "set",
+        "add",
+        "subtract"
+      ],
+      "type": "string"
+    },
+    "VariableType": {
+      "enum": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "type": "string"
+    },
+    "VariableValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "assets": {
+      "items": {
+        "$ref": "#/$defs/Asset"
+      },
+      "type": "array"
+    },
+    "characters": {
+      "items": {
+        "$ref": "#/$defs/Character"
+      },
+      "type": "array"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "type": "integer"
+    },
+    "settings": {
+      "$ref": "#/$defs/ProjectSettings"
+    },
+    "story": {
+      "$ref": "#/$defs/Story"
+    },
+    "title": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "variables": {
+      "items": {
+        "$ref": "#/$defs/VariableDefinition"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "description",
+    "createdAt",
+    "updatedAt",
+    "characters",
+    "assets",
+    "story",
+    "variables",
+    "settings"
+  ],
+  "title": "Project",
+  "type": "object"
+}

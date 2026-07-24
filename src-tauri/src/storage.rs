@@ -1,0 +1,728 @@
+use crate::{
+    domain::{is_safe_relative_path, validate_project, Asset, AssetType, Project},
+    error::{CommandError, CommandResult},
+};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use chrono::{DateTime, Utc};
+use image::{DynamicImage, ImageFormat, ImageReader};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Cursor, Read, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+const PROJECT_FILE_NAME: &str = "project.json";
+const AUTOSAVE_RELATIVE_PATH: &str = ".autosave/project.autosave.json";
+const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_AUDIO_BYTES: u64 = 250 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_THUMBNAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProjectRequest {
+    pub parent_path: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProjectRequest {
+    pub root_path: String,
+    pub project: Project,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportAssetRequest {
+    pub root_path: String,
+    pub source_path: String,
+    pub asset_type: AssetType,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryInfo {
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSession {
+    pub project: Project,
+    pub root_path: String,
+    pub project_file_path: String,
+    pub last_saved_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutosaveReceipt {
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedAsset {
+    pub asset: Asset,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_data_url: Option<String>,
+}
+
+pub fn create_project(request: CreateProjectRequest) -> CommandResult<ProjectSession> {
+    let title = request.title.trim();
+    if title.is_empty() {
+        return Err(CommandError::new(
+            "INVALID_TITLE",
+            "作品名を入力してください。",
+        ));
+    }
+
+    let parent = canonical_directory(Path::new(&request.parent_path))?;
+    let root = parent.join(project_directory_name(title));
+    if root.exists() {
+        return Err(CommandError::new(
+            "PROJECT_EXISTS",
+            format!(
+                "同名のプロジェクトフォルダが既に存在します: {}",
+                root.display()
+            ),
+        ));
+    }
+
+    fs::create_dir(&root)
+        .map_err(|error| CommandError::io("プロジェクトフォルダを作成できません", error))?;
+    let result = (|| {
+        create_project_directories(&root)?;
+        let project = Project::blank(title);
+        write_project_file(&root.join(PROJECT_FILE_NAME), &project)?;
+        session_for(root.clone(), project)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&root);
+    }
+    result
+}
+
+pub fn open_project(path: String) -> CommandResult<ProjectSession> {
+    let root = project_root_from_input(Path::new(&path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    session_for(root, project)
+}
+
+pub fn save_project(mut request: SaveProjectRequest) -> CommandResult<ProjectSession> {
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    request.project.updated_at = Utc::now().to_rfc3339();
+    write_project_file(&root.join(PROJECT_FILE_NAME), &request.project)?;
+    remove_file_if_exists(&root.join(AUTOSAVE_RELATIVE_PATH))?;
+    session_for(root, request.project)
+}
+
+pub fn autosave_project(request: SaveProjectRequest) -> CommandResult<AutosaveReceipt> {
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let autosave_path = root.join(AUTOSAVE_RELATIVE_PATH);
+    if let Some(parent) = autosave_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| CommandError::io("自動保存フォルダを作成できません", error))?;
+    }
+    write_project_file(&autosave_path, &request.project)?;
+    Ok(AutosaveReceipt {
+        saved_at: request.project.updated_at,
+    })
+}
+
+pub fn recover_project(root_path: String) -> CommandResult<Project> {
+    let root = project_root_from_input(Path::new(&root_path))?;
+    let autosave_path = root.join(AUTOSAVE_RELATIVE_PATH);
+    if !autosave_path.is_file() {
+        return Err(CommandError::new(
+            "RECOVERY_NOT_FOUND",
+            "復旧可能な自動保存データがありません。",
+        ));
+    }
+    read_project_file(&autosave_path)
+}
+
+pub fn discard_recovery(root_path: String) -> CommandResult<()> {
+    let root = project_root_from_input(Path::new(&root_path))?;
+    remove_file_if_exists(&root.join(AUTOSAVE_RELATIVE_PATH))
+}
+
+pub fn import_asset(request: ImportAssetRequest) -> CommandResult<ImportedAsset> {
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let source = Path::new(&request.source_path)
+        .canonicalize()
+        .map_err(|error| CommandError::io("選択したアセットを開けません", error))?;
+    if !source.is_file() {
+        return Err(CommandError::new(
+            "ASSET_NOT_FILE",
+            "選択したパスはファイルではありません。",
+        ));
+    }
+
+    let metadata = fs::metadata(&source)
+        .map_err(|error| CommandError::io("アセット情報を読み取れません", error))?;
+    if metadata.len() == 0 {
+        return Err(CommandError::new(
+            "ASSET_EMPTY",
+            "空のファイルは取り込めません。",
+        ));
+    }
+    let size_limit = if matches!(
+        request.asset_type,
+        AssetType::Background | AssetType::Character
+    ) {
+        MAX_IMAGE_BYTES
+    } else {
+        MAX_AUDIO_BYTES
+    };
+    if metadata.len() > size_limit {
+        return Err(CommandError::new(
+            "ASSET_TOO_LARGE",
+            format!(
+                "ファイルサイズが上限の{} MiBを超えています。",
+                size_limit / 1024 / 1024
+            ),
+        ));
+    }
+
+    let extension = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| CommandError::new("ASSET_EXTENSION", "ファイル拡張子を判定できません。"))?;
+    validate_extension(request.asset_type, &extension)?;
+
+    let inferred = infer::get_from_path(&source)
+        .map_err(|error| CommandError::io("ファイル形式を判定できません", error))?
+        .ok_or_else(|| {
+            CommandError::new("ASSET_FORMAT", "ファイル内容から形式を判定できません。")
+        })?;
+    let detected_media_type = inferred.mime_type().to_string();
+
+    let image = if matches!(
+        request.asset_type,
+        AssetType::Background | AssetType::Character
+    ) {
+        if !matches!(
+            detected_media_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        ) {
+            return Err(CommandError::new(
+                "ASSET_FORMAT",
+                "拡張子と画像ファイルの内容が一致しません。",
+            ));
+        }
+        let decoded = ImageReader::open(&source)
+            .map_err(|error| CommandError::io("画像を開けません", error))?
+            .with_guessed_format()
+            .map_err(|error| CommandError::io("画像形式を判定できません", error))?
+            .decode()
+            .map_err(|error| {
+                CommandError::new("ASSET_DECODE", format!("画像をデコードできません: {error}"))
+            })?;
+        if decoded.width() == 0
+            || decoded.height() == 0
+            || decoded.width() > MAX_IMAGE_DIMENSION
+            || decoded.height() > MAX_IMAGE_DIMENSION
+        {
+            return Err(CommandError::new(
+                "ASSET_DIMENSIONS",
+                format!("画像サイズは1〜{MAX_IMAGE_DIMENSION}pxである必要があります。"),
+            ));
+        }
+        Some(decoded)
+    } else {
+        validate_audio_content(&detected_media_type)?;
+        None
+    };
+
+    let asset_id = format!("asset-{}", Uuid::new_v4());
+    let original_name = source
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("asset")
+        .to_string();
+    let file_name = format!(
+        "{}-{}.{}",
+        safe_ascii_file_stem(&original_name),
+        Uuid::new_v4().simple(),
+        extension
+    );
+    let relative_directory = asset_directory(request.asset_type);
+    let target_directory = root.join(relative_directory);
+    fs::create_dir_all(&target_directory)
+        .map_err(|error| CommandError::io("アセットフォルダを作成できません", error))?;
+    let target = target_directory.join(&file_name);
+    atomic_copy(&source, &target)?;
+
+    let mut thumbnail_relative_path = None;
+    let mut thumbnail_data_url = None;
+    let (width, height) = if let Some(image) = image {
+        let thumbnail_bytes = make_thumbnail(&image)?;
+        let thumbnail_relative = format!("assets/.thumbnails/{asset_id}.png");
+        let thumbnail_target = root.join(&thumbnail_relative);
+        if let Err(error) = atomic_write_bytes(&thumbnail_target, &thumbnail_bytes) {
+            let _ = fs::remove_file(&target);
+            return Err(error);
+        }
+        thumbnail_data_url = Some(format!(
+            "data:image/png;base64,{}",
+            BASE64.encode(&thumbnail_bytes)
+        ));
+        thumbnail_relative_path = Some(thumbnail_relative);
+        (Some(image.width()), Some(image.height()))
+    } else {
+        (None, None)
+    };
+
+    let asset = Asset {
+        id: asset_id,
+        asset_type: request.asset_type,
+        name: original_name,
+        relative_path: format!("{relative_directory}/{file_name}"),
+        thumbnail_relative_path,
+        media_type: Some(detected_media_type),
+        width,
+        height,
+        duration_ms: None,
+    };
+
+    Ok(ImportedAsset {
+        asset,
+        thumbnail_data_url,
+    })
+}
+
+pub fn load_asset_thumbnail(root_path: String, relative_path: String) -> CommandResult<String> {
+    if !is_safe_relative_path(&relative_path)
+        || !relative_path.starts_with("assets/.thumbnails/")
+        || !relative_path.ends_with(".png")
+    {
+        return Err(CommandError::new(
+            "THUMBNAIL_PATH",
+            "サムネイルパスが不正です。",
+        ));
+    }
+
+    let root = project_root_from_input(Path::new(&root_path))?;
+    let root_canonical = root
+        .canonicalize()
+        .map_err(|error| CommandError::io("プロジェクトパスを確認できません", error))?;
+    let thumbnail = root.join(&relative_path);
+    let thumbnail_canonical = thumbnail
+        .canonicalize()
+        .map_err(|error| CommandError::io("サムネイルを開けません", error))?;
+    if !thumbnail_canonical.starts_with(&root_canonical) {
+        return Err(CommandError::new(
+            "THUMBNAIL_PATH",
+            "プロジェクト外のサムネイルは読み込めません。",
+        ));
+    }
+
+    let metadata = fs::metadata(&thumbnail_canonical)
+        .map_err(|error| CommandError::io("サムネイル情報を読めません", error))?;
+    if metadata.len() > MAX_THUMBNAIL_BYTES {
+        return Err(CommandError::new(
+            "THUMBNAIL_TOO_LARGE",
+            "サムネイルのサイズが上限を超えています。",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(&thumbnail_canonical)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|error| CommandError::io("サムネイルを読み込めません", error))?;
+    Ok(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
+}
+
+fn session_for(root: PathBuf, project: Project) -> CommandResult<ProjectSession> {
+    let project_file = root.join(PROJECT_FILE_NAME);
+    let recovery = recovery_info(&root, &project)?;
+    Ok(ProjectSession {
+        last_saved_at: project.updated_at.clone(),
+        project,
+        root_path: path_string(&root),
+        project_file_path: path_string(&project_file),
+        recovery,
+    })
+}
+
+fn recovery_info(root: &Path, saved_project: &Project) -> CommandResult<Option<RecoveryInfo>> {
+    let autosave_path = root.join(AUTOSAVE_RELATIVE_PATH);
+    if !autosave_path.is_file() {
+        return Ok(None);
+    }
+    let autosave = read_project_file(&autosave_path)?;
+    let autosave_time = DateTime::parse_from_rfc3339(&autosave.updated_at).ok();
+    let saved_time = DateTime::parse_from_rfc3339(&saved_project.updated_at).ok();
+    let is_newer = match (autosave_time, saved_time) {
+        (Some(autosave), Some(saved)) => autosave > saved,
+        _ => autosave.updated_at != saved_project.updated_at,
+    };
+    Ok(is_newer.then(|| RecoveryInfo {
+        saved_at: autosave.updated_at,
+    }))
+}
+
+fn create_project_directories(root: &Path) -> CommandResult<()> {
+    for relative in [
+        ".autosave",
+        "assets/.thumbnails",
+        "assets/backgrounds",
+        "assets/characters",
+        "assets/bgm",
+        "assets/voice",
+    ] {
+        fs::create_dir_all(root.join(relative))
+            .map_err(|error| CommandError::io("プロジェクト構造を作成できません", error))?;
+    }
+    Ok(())
+}
+
+fn project_root_from_input(input: &Path) -> CommandResult<PathBuf> {
+    let canonical = input
+        .canonicalize()
+        .map_err(|error| CommandError::io("プロジェクトパスを開けません", error))?;
+    let root = if canonical.is_file() {
+        if canonical.file_name().and_then(|value| value.to_str()) != Some(PROJECT_FILE_NAME) {
+            return Err(CommandError::new(
+                "PROJECT_FILE_NAME",
+                "project.jsonを選択してください。",
+            ));
+        }
+        canonical
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| CommandError::new("PROJECT_PATH", "親フォルダを取得できません。"))?
+    } else if canonical.is_dir() {
+        canonical
+    } else {
+        return Err(CommandError::new(
+            "PROJECT_PATH",
+            "プロジェクトパスが見つかりません。",
+        ));
+    };
+    if !root.join(PROJECT_FILE_NAME).is_file() {
+        return Err(CommandError::new(
+            "PROJECT_NOT_FOUND",
+            "選択したフォルダにproject.jsonがありません。",
+        ));
+    }
+    Ok(root)
+}
+
+fn canonical_directory(path: &Path) -> CommandResult<PathBuf> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| CommandError::io("保存先フォルダを開けません", error))?;
+    if canonical.is_dir() {
+        Ok(canonical)
+    } else {
+        Err(CommandError::new(
+            "PARENT_NOT_DIRECTORY",
+            "保存先にはフォルダを指定してください。",
+        ))
+    }
+}
+
+fn read_project_file(path: &Path) -> CommandResult<Project> {
+    let bytes =
+        fs::read(path).map_err(|error| CommandError::io("Project JSONを読み込めません", error))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "PROJECT_JSON",
+            format!("Project JSONの形式が不正です（{}行目）。", error.line()),
+        )
+    })?;
+    let schema_version = value
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| CommandError::invalid("schemaVersionがありません。"))?;
+    if schema_version != crate::domain::PROJECT_SCHEMA_VERSION as u64 {
+        return Err(CommandError::new(
+            "UNSUPPORTED_SCHEMA",
+            format!("schemaVersion {schema_version} はこのアプリでは開けません。"),
+        ));
+    }
+    let project: Project = serde_json::from_value(value).map_err(|error| {
+        CommandError::new(
+            "PROJECT_JSON",
+            format!("Project JSONを解釈できません: {error}"),
+        )
+    })?;
+    validate_or_error(&project)?;
+    Ok(project)
+}
+
+fn write_project_file(path: &Path, project: &Project) -> CommandResult<()> {
+    validate_or_error(project)?;
+    let mut json = serde_json::to_vec_pretty(project).map_err(|error| {
+        CommandError::new(
+            "PROJECT_JSON",
+            format!("Project JSONを生成できません: {error}"),
+        )
+    })?;
+    json.push(b'\n');
+    atomic_write_bytes(path, &json)
+}
+
+fn validate_or_error(project: &Project) -> CommandResult<()> {
+    validate_project(project).map_err(|errors| {
+        CommandError::invalid(format!(
+            "Projectの検証に失敗しました: {}",
+            errors.join(" / ")
+        ))
+    })
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> CommandResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| CommandError::new("WRITE_PATH", "保存先フォルダを取得できません。"))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| CommandError::io("保存先フォルダを作成できません", error))?;
+    let mut temporary = NamedTempFile::new_in(parent)
+        .map_err(|error| CommandError::io("一時ファイルを作成できません", error))?;
+    temporary
+        .write_all(bytes)
+        .and_then(|_| temporary.flush())
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| CommandError::io("一時ファイルを書き込めません", error))?;
+    temporary
+        .persist(path)
+        .map_err(|error| CommandError::io("保存ファイルを置換できません", error.error))?;
+    Ok(())
+}
+
+fn atomic_copy(source: &Path, target: &Path) -> CommandResult<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| CommandError::new("ASSET_PATH", "アセット保存先を取得できません。"))?;
+    let mut input =
+        File::open(source).map_err(|error| CommandError::io("アセットを開けません", error))?;
+    let mut temporary = NamedTempFile::new_in(parent)
+        .map_err(|error| CommandError::io("アセット一時ファイルを作成できません", error))?;
+    io::copy(&mut input, &mut temporary)
+        .and_then(|_| temporary.flush())
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| CommandError::io("アセットをコピーできません", error))?;
+    temporary
+        .persist(target)
+        .map_err(|error| CommandError::io("アセットを保存できません", error.error))?;
+    Ok(())
+}
+
+fn make_thumbnail(image: &DynamicImage) -> CommandResult<Vec<u8>> {
+    let thumbnail = image.thumbnail(320, 180);
+    let mut bytes = Vec::new();
+    thumbnail
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+        .map_err(|error| {
+            CommandError::new("THUMBNAIL", format!("サムネイルを生成できません: {error}"))
+        })?;
+    Ok(bytes)
+}
+
+fn validate_extension(asset_type: AssetType, extension: &str) -> CommandResult<()> {
+    let supported = match asset_type {
+        AssetType::Background | AssetType::Character => ["png", "jpg", "jpeg", "webp"].as_slice(),
+        AssetType::Bgm => ["mp3", "ogg", "wav", "flac"].as_slice(),
+        AssetType::Voice => ["mp3", "ogg", "wav", "flac", "m4a"].as_slice(),
+    };
+    if supported.contains(&extension) {
+        Ok(())
+    } else {
+        Err(CommandError::new(
+            "ASSET_EXTENSION",
+            format!(".{extension} は選択したアセット種別では使用できません。"),
+        ))
+    }
+}
+
+fn validate_audio_content(media_type: &str) -> CommandResult<()> {
+    let supported = matches!(
+        media_type,
+        "audio/mpeg"
+            | "audio/ogg"
+            | "audio/wav"
+            | "audio/x-wav"
+            | "audio/flac"
+            | "audio/x-flac"
+            | "audio/mp4"
+            | "video/mp4"
+            | "application/ogg"
+    );
+    if supported {
+        Ok(())
+    } else {
+        Err(CommandError::new(
+            "ASSET_FORMAT",
+            "拡張子と音声ファイルの内容が一致しません。",
+        ))
+    }
+}
+
+fn asset_directory(asset_type: AssetType) -> &'static str {
+    match asset_type {
+        AssetType::Background => "assets/backgrounds",
+        AssetType::Character => "assets/characters",
+        AssetType::Bgm => "assets/bgm",
+        AssetType::Voice => "assets/voice",
+    }
+}
+
+fn safe_ascii_file_stem(value: &str) -> String {
+    let mut result = String::new();
+    let mut separator_pending = false;
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() {
+            if separator_pending && !result.is_empty() {
+                result.push('-');
+            }
+            separator_pending = false;
+            result.push(character.to_ascii_lowercase());
+        } else {
+            separator_pending = true;
+        }
+        if result.len() >= 40 {
+            break;
+        }
+    }
+    if result.is_empty() {
+        "asset".to_string()
+    } else {
+        result
+    }
+}
+
+fn project_directory_name(title: &str) -> String {
+    let mut result = String::new();
+    let mut separator_pending = false;
+    for character in title.trim().chars() {
+        if character.is_alphanumeric() || matches!(character, '-' | '_') {
+            if separator_pending && !result.is_empty() {
+                result.push('-');
+            }
+            separator_pending = false;
+            result.push(character);
+        } else {
+            separator_pending = true;
+        }
+        if result.chars().count() >= 48 {
+            break;
+        }
+    }
+    if result.is_empty() {
+        format!("visual-novel-{}", &Uuid::new_v4().simple().to_string()[..8])
+    } else {
+        result
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> CommandResult<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CommandError::io("復旧ファイルを削除できません", error)),
+    }
+}
+
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::RgbaImage;
+    use tempfile::tempdir;
+
+    #[test]
+    fn creates_saves_and_opens_project() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "M1 Test".to_string(),
+        })
+        .unwrap();
+
+        assert!(Path::new(&created.project_file_path).is_file());
+        let mut project = created.project;
+        project.description = "保存テスト".to_string();
+        let saved = save_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project,
+        })
+        .unwrap();
+        let opened = open_project(saved.root_path.clone()).unwrap();
+        assert_eq!(opened.project.description, "保存テスト");
+        assert!(opened.recovery.is_none());
+    }
+
+    #[test]
+    fn reports_newer_autosave_for_recovery() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Recovery Test".to_string(),
+        })
+        .unwrap();
+        let mut autosave = created.project.clone();
+        autosave.updated_at = "2099-01-01T00:00:00Z".to_string();
+        autosave.description = "未保存".to_string();
+        autosave_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project: autosave,
+        })
+        .unwrap();
+
+        let opened = open_project(created.root_path.clone()).unwrap();
+        assert!(opened.recovery.is_some());
+        let recovered = recover_project(created.root_path).unwrap();
+        assert_eq!(recovered.description, "未保存");
+    }
+
+    #[test]
+    fn imports_image_and_generates_thumbnail() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Asset Test".to_string(),
+        })
+        .unwrap();
+        let source = parent.path().join("source.png");
+        RgbaImage::new(64, 32).save(&source).unwrap();
+
+        let imported = import_asset(ImportAssetRequest {
+            root_path: created.root_path.clone(),
+            source_path: path_string(&source),
+            asset_type: AssetType::Background,
+        })
+        .unwrap();
+
+        assert_eq!(imported.asset.width, Some(64));
+        assert_eq!(imported.asset.height, Some(32));
+        assert!(imported
+            .thumbnail_data_url
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        assert!(Path::new(&created.root_path)
+            .join(imported.asset.relative_path)
+            .is_file());
+        assert!(Path::new(&created.root_path)
+            .join(imported.asset.thumbnail_relative_path.unwrap())
+            .is_file());
+    }
+
+    #[test]
+    fn rejects_wrong_extension_for_asset_type() {
+        assert!(validate_extension(AssetType::Background, "mp3").is_err());
+        assert!(validate_extension(AssetType::Voice, "m4a").is_ok());
+    }
+}

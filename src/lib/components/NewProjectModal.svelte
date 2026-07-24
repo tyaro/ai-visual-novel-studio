@@ -1,0 +1,50 @@
+<script lang="ts">
+  export let visible = false;
+  export let title = "";
+  export let parentPath = "";
+  export let native = false;
+  export let busy = false;
+  export let error = "";
+  export let onclose: () => void;
+  export let onchoose: () => void;
+  export let oncreate: () => void;
+
+  function handleKeydown(event: KeyboardEvent): void {
+    if (!visible) return;
+    if (event.key === "Escape" && !busy) onclose();
+    if (event.key === "Enter" && title.trim() && parentPath && !busy) oncreate();
+  }
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+{#if visible}
+  <div class="modal-backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && !busy && onclose()}>
+    <div class="project-modal" role="dialog" aria-modal="true" aria-labelledby="new-project-title">
+      <div class="modal-icon" aria-hidden="true">✦</div>
+      <p class="section-kicker">NEW PROJECT</p>
+      <h2 id="new-project-title">新しい物語をはじめる</h2>
+      <p class="modal-description">作品名と保存先を決めます。Project JSONとアセットは通常のフォルダとして保存されます。</p>
+
+      <label class="field-label" for="project-title">作品名</label>
+      <input id="project-title" class="text-field" bind:value={title} placeholder="例：夏空メモリーズ" autocomplete="off" />
+
+      <label class="field-label" for="project-parent">保存先</label>
+      <div class="path-field">
+        <input id="project-parent" class="text-field" bind:value={parentPath} readonly placeholder="保存先フォルダを選択" />
+        <button type="button" onclick={onchoose} disabled={busy}>{native ? "選択" : "デモ"}</button>
+      </div>
+      {#if parentPath}
+        <p class="folder-preview">作成先: {parentPath}<span>/</span>{title.trim() || "作品名"}</p>
+      {/if}
+      {#if error}<p class="form-error" role="alert">{error}</p>{/if}
+
+      <div class="modal-actions">
+        <button class="button ghost" type="button" onclick={onclose} disabled={busy}>キャンセル</button>
+        <button class="button primary" type="button" onclick={oncreate} disabled={busy || !title.trim() || !parentPath}>
+          {busy ? "作成中…" : "プロジェクトを作成"}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

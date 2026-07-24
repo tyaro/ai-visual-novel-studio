@@ -41,6 +41,7 @@ export interface Asset {
   type: AssetType;
   name: string;
   relativePath: string;
+  thumbnailRelativePath?: string;
   mediaType?: string;
   width?: number;
   height?: number;

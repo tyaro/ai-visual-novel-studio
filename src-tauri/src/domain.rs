@@ -1,0 +1,536 @@
+use chrono::Utc;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, path::Component, path::Path};
+use uuid::Uuid;
+
+pub const PROJECT_SCHEMA_VERSION: u32 = 1;
+
+pub fn project_json_schema() -> serde_json::Value {
+    let mut schema = serde_json::to_value(schemars::schema_for!(Project))
+        .expect("Project schema must serialize to JSON");
+    if let Some(version) = schema.pointer_mut("/properties/schemaVersion") {
+        *version = serde_json::json!({
+            "type": "integer",
+            "const": PROJECT_SCHEMA_VERSION
+        });
+    }
+    schema
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub schema_version: u32,
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub characters: Vec<Character>,
+    pub assets: Vec<Asset>,
+    pub story: Story,
+    pub variables: Vec<VariableDefinition>,
+    pub settings: ProjectSettings,
+}
+
+impl Project {
+    pub fn blank(title: impl Into<String>) -> Self {
+        let title = title.into();
+        let now = Utc::now().to_rfc3339();
+        Self {
+            schema_version: PROJECT_SCHEMA_VERSION,
+            id: format!("project-{}", Uuid::new_v4()),
+            description: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+            characters: Vec::new(),
+            assets: Vec::new(),
+            story: Story {
+                start_scene_id: None,
+                scenes: Vec::new(),
+            },
+            variables: Vec::new(),
+            settings: ProjectSettings {
+                locale: "ja-JP".to_string(),
+                game_width: 1280,
+                game_height: 720,
+                text_speed: 32.0,
+                window_title: title.clone(),
+            },
+            title,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Character {
+    pub id: String,
+    pub name: String,
+    pub role: CharacterRole,
+    pub summary: String,
+    pub traits: Vec<String>,
+    pub portraits: Vec<CharacterPortrait>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CharacterRole {
+    Protagonist,
+    Heroine,
+    Hero,
+    Supporting,
+    Narrator,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterPortrait {
+    pub expression: String,
+    pub asset_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AssetType {
+    Background,
+    Character,
+    Bgm,
+    Voice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Asset {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub asset_type: AssetType,
+    pub name: String,
+    pub relative_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_relative_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Story {
+    pub start_scene_id: Option<String>,
+    pub scenes: Vec<Scene>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Scene {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_asset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bgm_asset_id: Option<String>,
+    pub nodes: Vec<StoryNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StoryNode {
+    Dialogue {
+        id: String,
+        character_id: String,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expression: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        voice_asset_id: Option<String>,
+    },
+    Narration {
+        id: String,
+        text: String,
+    },
+    Choice {
+        id: String,
+        choices: Vec<Choice>,
+    },
+    Command {
+        id: String,
+        effects: Vec<VariableEffect>,
+    },
+    End {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ending_name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub target_scene_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<VariableCondition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<VariableEffect>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum VariableValue {
+    String(String),
+    Number(f64),
+    Boolean(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VariableType {
+    String,
+    Number,
+    Boolean,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableDefinition {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub variable_type: VariableType,
+    pub initial_value: VariableValue,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ConditionOperator {
+    Eq,
+    Neq,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableCondition {
+    pub variable_id: String,
+    pub operator: ConditionOperator,
+    pub value: VariableValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VariableOperation {
+    Set,
+    Add,
+    Subtract,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableEffect {
+    pub variable_id: String,
+    pub operation: VariableOperation,
+    pub value: VariableValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSettings {
+    pub locale: String,
+    pub game_width: u32,
+    pub game_height: u32,
+    pub text_speed: f64,
+    pub window_title: String,
+}
+
+pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+
+    if project.schema_version != PROJECT_SCHEMA_VERSION {
+        errors.push(format!(
+            "schemaVersion {} は未対応です。対応バージョンは {} です。",
+            project.schema_version, PROJECT_SCHEMA_VERSION
+        ));
+    }
+    required(&project.id, "Project.id", &mut errors);
+    required(&project.title, "Project.title", &mut errors);
+    required(&project.created_at, "Project.createdAt", &mut errors);
+    required(&project.updated_at, "Project.updatedAt", &mut errors);
+    if project.settings.game_width == 0 || project.settings.game_height == 0 {
+        errors.push("ゲーム画面の幅と高さは1以上である必要があります。".to_string());
+    }
+    if !project.settings.text_speed.is_finite() || project.settings.text_speed < 0.0 {
+        errors.push("テキスト速度は0以上の有限値である必要があります。".to_string());
+    }
+
+    let character_ids = collect_unique_ids(
+        project.characters.iter().map(|item| item.id.as_str()),
+        "Character",
+        &mut errors,
+    );
+    let asset_ids = collect_unique_ids(
+        project.assets.iter().map(|item| item.id.as_str()),
+        "Asset",
+        &mut errors,
+    );
+    let scene_ids = collect_unique_ids(
+        project.story.scenes.iter().map(|item| item.id.as_str()),
+        "Scene",
+        &mut errors,
+    );
+    let variable_ids = collect_unique_ids(
+        project.variables.iter().map(|item| item.id.as_str()),
+        "Variable",
+        &mut errors,
+    );
+
+    if let Some(start_scene_id) = &project.story.start_scene_id {
+        if !scene_ids.contains(start_scene_id.as_str()) {
+            errors.push(format!("開始シーン '{start_scene_id}' が存在しません。"));
+        }
+    }
+
+    for character in &project.characters {
+        required(&character.name, "Character.name", &mut errors);
+        for portrait in &character.portraits {
+            if !asset_ids.contains(portrait.asset_id.as_str()) {
+                errors.push(format!(
+                    "Character '{}' の立ち絵Asset '{}' が存在しません。",
+                    character.id, portrait.asset_id
+                ));
+            }
+        }
+    }
+
+    for asset in &project.assets {
+        required(&asset.name, "Asset.name", &mut errors);
+        if !is_safe_relative_path(&asset.relative_path) {
+            errors.push(format!(
+                "Asset '{}' のrelativePathが安全な相対パスではありません。",
+                asset.id
+            ));
+        }
+        if let Some(thumbnail) = &asset.thumbnail_relative_path {
+            if !is_safe_relative_path(thumbnail) {
+                errors.push(format!(
+                    "Asset '{}' のthumbnailRelativePathが安全な相対パスではありません。",
+                    asset.id
+                ));
+            }
+        }
+    }
+
+    for variable in &project.variables {
+        required(&variable.name, "Variable.name", &mut errors);
+        let type_matches = matches!(
+            (&variable.variable_type, &variable.initial_value),
+            (VariableType::String, VariableValue::String(_))
+                | (VariableType::Number, VariableValue::Number(_))
+                | (VariableType::Boolean, VariableValue::Boolean(_))
+        );
+        if !type_matches {
+            errors.push(format!(
+                "Variable '{}' の型と初期値が一致しません。",
+                variable.id
+            ));
+        }
+    }
+
+    for scene in &project.story.scenes {
+        required(&scene.title, "Scene.title", &mut errors);
+        if let Some(asset_id) = &scene.background_asset_id {
+            validate_asset_reference(project, asset_id, AssetType::Background, &mut errors);
+        }
+        if let Some(asset_id) = &scene.bgm_asset_id {
+            validate_asset_reference(project, asset_id, AssetType::Bgm, &mut errors);
+        }
+
+        let mut node_ids = HashSet::new();
+        for node in &scene.nodes {
+            let node_id = match node {
+                StoryNode::Dialogue { id, .. }
+                | StoryNode::Narration { id, .. }
+                | StoryNode::Choice { id, .. }
+                | StoryNode::Command { id, .. }
+                | StoryNode::End { id, .. } => id,
+            };
+            if node_id.trim().is_empty() || !node_ids.insert(node_id.as_str()) {
+                errors.push(format!(
+                    "Scene '{}' に空または重複したNode IDがあります。",
+                    scene.id
+                ));
+            }
+
+            match node {
+                StoryNode::Dialogue {
+                    character_id,
+                    voice_asset_id,
+                    ..
+                } => {
+                    if !character_ids.contains(character_id.as_str()) {
+                        errors.push(format!("Character '{character_id}' が存在しません。"));
+                    }
+                    if let Some(asset_id) = voice_asset_id {
+                        validate_asset_reference(project, asset_id, AssetType::Voice, &mut errors);
+                    }
+                }
+                StoryNode::Choice { choices, .. } => {
+                    for choice in choices {
+                        if !scene_ids.contains(choice.target_scene_id.as_str()) {
+                            errors.push(format!(
+                                "Choice '{}' の遷移先Scene '{}' が存在しません。",
+                                choice.id, choice.target_scene_id
+                            ));
+                        }
+                        if let Some(condition) = &choice.condition {
+                            validate_variable_reference(
+                                &variable_ids,
+                                &condition.variable_id,
+                                &mut errors,
+                            );
+                        }
+                        if let Some(effects) = &choice.effects {
+                            for effect in effects {
+                                validate_variable_reference(
+                                    &variable_ids,
+                                    &effect.variable_id,
+                                    &mut errors,
+                                );
+                            }
+                        }
+                    }
+                }
+                StoryNode::Command { effects, .. } => {
+                    for effect in effects {
+                        validate_variable_reference(
+                            &variable_ids,
+                            &effect.variable_id,
+                            &mut errors,
+                        );
+                    }
+                }
+                StoryNode::Narration { .. } | StoryNode::End { .. } => {}
+            }
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn required(value: &str, field: &str, errors: &mut Vec<String>) {
+    if value.trim().is_empty() {
+        errors.push(format!("{field} は必須です。"));
+    }
+}
+
+fn collect_unique_ids<'a>(
+    ids: impl Iterator<Item = &'a str>,
+    entity_name: &str,
+    errors: &mut Vec<String>,
+) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        if id.trim().is_empty() {
+            errors.push(format!("{entity_name} IDは必須です。"));
+        } else if !seen.insert(id) {
+            errors.push(format!("{entity_name} ID '{id}' が重複しています。"));
+        }
+    }
+    seen
+}
+
+fn validate_asset_reference(
+    project: &Project,
+    asset_id: &str,
+    expected_type: AssetType,
+    errors: &mut Vec<String>,
+) {
+    match project.assets.iter().find(|asset| asset.id == asset_id) {
+        Some(asset) if asset.asset_type == expected_type => {}
+        Some(_) => errors.push(format!("Asset '{asset_id}' の種別が一致しません。")),
+        None => errors.push(format!("Asset '{asset_id}' が存在しません。")),
+    }
+}
+
+fn validate_variable_reference(
+    variable_ids: &HashSet<&str>,
+    variable_id: &str,
+    errors: &mut Vec<String>,
+) {
+    if !variable_ids.contains(variable_id) {
+        errors.push(format!("Variable '{variable_id}' が存在しません。"));
+    }
+}
+
+pub fn is_safe_relative_path(value: &str) -> bool {
+    if value.trim().is_empty() || value.contains('\\') {
+        return false;
+    }
+    let path = Path::new(value);
+    !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_project_is_valid() {
+        let project = Project::blank("テスト作品");
+        assert!(validate_project(&project).is_ok());
+    }
+
+    #[test]
+    fn rejects_unknown_schema_version() {
+        let mut project = Project::blank("テスト作品");
+        project.schema_version = 99;
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_asset_path() {
+        let mut project = Project::blank("テスト作品");
+        project.assets.push(Asset {
+            id: "asset-1".to_string(),
+            asset_type: AssetType::Background,
+            name: "危険".to_string(),
+            relative_path: "../outside.png".to_string(),
+            thumbnail_relative_path: None,
+            media_type: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+        });
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn checked_in_schema_matches_rust_contract() {
+        let generated = project_json_schema();
+        let checked_in: serde_json::Value =
+            serde_json::from_str(include_str!("../../schemas/project-v1.schema.json")).unwrap();
+        assert_eq!(generated, checked_in);
+    }
+}
