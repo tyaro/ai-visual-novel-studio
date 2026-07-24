@@ -23,12 +23,12 @@
 
 ## M3: AI制作支援
 
-- [ ] Provider抽象化と安全な資格情報保存
-- [ ] OpenAI Provider
-- [ ] Ollama Provider
-- [ ] 構造化Project Command生成
-- [ ] 差分プレビュー、確認、Undo
-- [ ] 設定矛盾と不足アセットの検査
+- [x] Provider抽象化と安全な資格情報保存
+- [x] OpenAI Provider
+- [x] Ollama Provider
+- [x] 構造化Project Command生成
+- [x] 差分プレビュー、確認、Undo
+- [x] 設定矛盾と不足アセットの検査
 
 ## M4: 配布
 

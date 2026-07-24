@@ -1,11 +1,22 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import AiProposalCard from "./lib/components/AiProposalCard.svelte";
+  import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
+  import ProjectInspector from "./lib/components/ProjectInspector.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
+  import { createAiGateway } from "./lib/ai/gateway";
+  import { previewAiProposal, type AiProposalPreview } from "./lib/ai/proposal";
+  import {
+    DEFAULT_AI_PROVIDER,
+    type AiProviderConfig,
+  } from "./lib/ai/types";
   import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
+  import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
   import { selectAssetFiles, selectProjectFile, selectProjectParent } from "./lib/project/dialogs";
@@ -20,6 +31,7 @@
   };
 
   const gateway = createProjectGateway();
+  const aiGateway = createAiGateway();
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -40,6 +52,16 @@
 
   let draft = "";
   let nextMessageId = 4;
+  let aiConfig = loadAiConfig();
+  let aiBusy = false;
+  let pendingProposal: AiProposalPreview | null = null;
+  let aiUndoHistory: Project[] = [];
+  let showAiSettings = false;
+  let aiSettingsBusy = false;
+  let aiSettingsError = "";
+  let credentialRegistered = false;
+  let inspectorVisible = false;
+  let inspectionRevision = 0;
   let editorMode: "chat" | "characters" | "story" | "variables" = "chat";
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
@@ -87,6 +109,13 @@
     session !== null,
     gateway.native,
   );
+  $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
+  $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
+
+  onMount(() => {
+    if (!aiGateway.native) return;
+    void refreshCredentialState();
+  });
 
   function openNewProjectModal(): void {
     if (!confirmReplaceCurrentProject()) return;
@@ -186,6 +215,7 @@
     busyAction = "recover";
     try {
       project = await gateway.recoverProject(session.rootPath);
+      clearAiTransientState();
       session = { ...session, recovery: undefined };
       isDirty = true;
       autosaveState = "saved";
@@ -253,50 +283,116 @@
     }
   }
 
-  function sendMessage(): void {
+  async function sendMessage(): Promise<void> {
     const prompt = draft.trim();
-    if (!prompt) return;
+    if (!prompt || aiBusy) return;
     messages = [...messages, { id: nextMessageId++, role: "user", content: prompt }];
     draft = "";
-
-    if (prompt.includes("主人公")) {
-      const quotedName = prompt.match(/[「『](.+?)[」』]/)?.[1];
-      const name = quotedName || "一樹";
-      const result = applyProjectCommand(project, {
-        type: "character.upsert",
-        payload: {
-          id: "character-protagonist",
-          name,
-          role: "protagonist",
-          summary: "物語を進める主人公。",
-          traits: ["誠実", "少し忘れっぽい"],
-          portraits: [],
-        },
+    pendingProposal = null;
+    aiBusy = true;
+    try {
+      const proposal = await aiGateway.generateProposal({
+        provider: structuredClone(aiConfig),
+        prompt,
+        project: structuredClone(project),
       });
-      if (result.ok) {
-        markProjectDirty(result.project);
-        messages = [
-          ...messages,
-          {
-            id: nextMessageId++,
-            role: "assistant",
-            content: `主人公「${name}」を追加しました。性格や外見も続けて調整できます。`,
-            commandLabel: "character.upsert を適用",
-          },
-        ];
-        return;
+      const result = previewAiProposal(project, proposal);
+      if (!result.ok) {
+        throw {
+          code: result.error.code,
+          message: `${result.commandIndex + 1}件目の変更を検証できません: ${result.error.message}`,
+        };
       }
+      messages = [
+        ...messages,
+        {
+          id: nextMessageId++,
+          role: "assistant",
+          content: proposal.summary,
+          commandLabel:
+            result.preview.changes.length > 0
+              ? `${proposal.commands.length}件の変更案 · 未適用`
+              : "Projectへの差分なし",
+        },
+      ];
+      pendingProposal = result.preview.changes.length > 0 ? result.preview : null;
+    } catch (error) {
+      const normalized = normalizeProjectError(error);
+      messages = [
+        ...messages,
+        {
+          id: nextMessageId++,
+          role: "assistant",
+          content: `変更案を生成できませんでした。${normalized.message}`,
+        },
+      ];
+      if (normalized.code === "AI_CREDENTIAL_MISSING") {
+        showAiSettings = true;
+        aiSettingsError = normalized.message;
+      }
+      notify(normalized.message, "error");
+    } finally {
+      aiBusy = false;
     }
+  }
 
+  function applyPendingProposal(): void {
+    if (!pendingProposal) return;
+    aiUndoHistory = [...aiUndoHistory.slice(-9), structuredClone(project)];
+    const appliedCount = pendingProposal.proposal.commands.length;
+    const nextProject = pendingProposal.nextProject;
+    pendingProposal = null;
+    markProjectDirty(nextProject, true);
     messages = [
       ...messages,
       {
         id: nextMessageId++,
         role: "assistant",
-        content:
-          "内容を受け取りました。AI Provider接続後は、ここに変更案と適用前の差分が表示されます。今は「主人公を『名前』で追加」と入力するとProject Commandのデモを試せます。",
+        content: "確認された変更をProjectへ適用しました。必要なら直前の状態へ戻せます。",
+        commandLabel: `${appliedCount}件のProject Commandを適用済み`,
       },
     ];
+    notify("AIの変更案を適用しました。", "success");
+  }
+
+  function discardPendingProposal(): void {
+    pendingProposal = null;
+    messages = [
+      ...messages,
+      {
+        id: nextMessageId++,
+        role: "assistant",
+        content: "変更案を破棄しました。Projectは変更されていません。",
+      },
+    ];
+  }
+
+  function undoAiChange(): void {
+    const previous = aiUndoHistory.at(-1);
+    if (!previous) return;
+    aiUndoHistory = aiUndoHistory.slice(0, -1);
+    pendingProposal = null;
+    markProjectDirty(structuredClone(previous), true);
+    messages = [
+      ...messages,
+      {
+        id: nextMessageId++,
+        role: "assistant",
+        content: "直前に適用したAI変更を元に戻しました。",
+        commandLabel: "Undoを適用",
+      },
+    ];
+    notify("AI変更を元に戻しました。", "success");
+  }
+
+  function openInspector(): void {
+    inspectionRevision += 1;
+    inspectorVisible = true;
+  }
+
+  function refreshInspector(): void {
+    inspectionRevision += 1;
+    notify("現在のProjectを再検査しました。", "success");
   }
 
   function handleProjectCommand(command: ProjectCommand): void {
@@ -308,7 +404,8 @@
     markProjectDirty(result.project);
   }
 
-  function markProjectDirty(nextProject: Project): void {
+  function markProjectDirty(nextProject: Project, preserveAiHistory = false): void {
+    if (!preserveAiHistory) clearAiTransientState();
     project = nextProject;
     isDirty = true;
     scheduleAutosave();
@@ -341,6 +438,7 @@
     if (autosaveTimer) clearTimeout(autosaveTimer);
     session = nextSession;
     project = nextSession.project;
+    clearAiTransientState();
     isDirty = false;
     autosaveState = "idle";
     lastAutosavedAt = "";
@@ -374,7 +472,7 @@
   function handleComposerKeydown(event: KeyboardEvent): void {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   }
 
@@ -382,6 +480,65 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       void saveCurrentProject();
+    }
+  }
+
+  function clearAiTransientState(): void {
+    pendingProposal = null;
+    aiUndoHistory = [];
+  }
+
+  function openAiSettings(): void {
+    aiSettingsError = "";
+    showAiSettings = true;
+    if (aiGateway.native && aiConfig.type === "openai") {
+      void refreshCredentialState();
+    }
+  }
+
+  function updateAiConfig(config: AiProviderConfig): void {
+    aiConfig = structuredClone(config);
+    try {
+      localStorage.setItem("ai-visual-novel-studio.ai-provider", JSON.stringify(aiConfig));
+    } catch {
+      // Provider settings remain available for this session if storage is unavailable.
+    }
+  }
+
+  async function refreshCredentialState(): Promise<void> {
+    try {
+      credentialRegistered = await aiGateway.hasCredential();
+    } catch (error) {
+      aiSettingsError = normalizeProjectError(error).message;
+    }
+  }
+
+  async function saveAiCredential(apiKey: string): Promise<void> {
+    aiSettingsBusy = true;
+    aiSettingsError = "";
+    try {
+      await aiGateway.setCredential(apiKey);
+      credentialRegistered = true;
+      notify("OpenAI APIキーをWindows資格情報へ保存しました。", "success");
+    } catch (error) {
+      aiSettingsError = normalizeProjectError(error).message;
+    } finally {
+      aiSettingsBusy = false;
+    }
+  }
+
+  async function deleteAiCredential(): Promise<void> {
+    if (!window.confirm("Windows資格情報からOpenAI APIキーを削除しますか？")) return;
+    aiSettingsBusy = true;
+    aiSettingsError = "";
+    try {
+      await aiGateway.deleteCredential();
+      credentialRegistered = false;
+      notify("OpenAI APIキーを削除しました。", "success");
+    } catch (error) {
+      aiSettingsError = normalizeProjectError(error).message;
+    } finally {
+      aiSettingsBusy = false;
     }
   }
 
@@ -407,6 +564,46 @@
     if (dirty) return "未保存";
     if (hasSession) return "保存済み";
     return native ? "未保存のサンプル" : "ブラウザーデモ";
+  }
+
+  function loadAiConfig(): AiProviderConfig {
+    try {
+      const raw = localStorage.getItem("ai-visual-novel-studio.ai-provider");
+      if (!raw) return structuredClone(DEFAULT_AI_PROVIDER);
+      const parsed = JSON.parse(raw) as Partial<AiProviderConfig>;
+      if (
+        parsed.type === "openai" &&
+        typeof parsed.model === "string" &&
+        parsed.model.trim()
+      ) {
+        return { type: "openai", model: parsed.model };
+      }
+      if (
+        parsed.type === "ollama" &&
+        typeof parsed.model === "string" &&
+        parsed.model.trim() &&
+        typeof parsed.endpoint === "string" &&
+        parsed.endpoint.trim()
+      ) {
+        return {
+          type: "ollama",
+          model: parsed.model,
+          endpoint: parsed.endpoint,
+        };
+      }
+    } catch {
+      // Fall back to the documented default for malformed or unavailable storage.
+    }
+    return structuredClone(DEFAULT_AI_PROVIDER);
+  }
+
+  function getProviderLabel(config: AiProviderConfig, native: boolean): string {
+    if (!native) return "Demo Provider";
+    return config.type === "openai" ? `OpenAI · ${config.model}` : `Ollama · ${config.model}`;
+  }
+
+  function inspectWithRevision(currentProject: Project, _revision: number) {
+    return inspectProject(currentProject);
   }
 
   function iconForAsset(type: AssetType): string {
@@ -473,7 +670,12 @@
                 <p class="section-kicker">CREATE WITH AI</p>
                 <h2>物語をつくる</h2>
               </div>
-              <button class="round-button" type="button" aria-label="新しい会話">＋</button>
+              <div class="ai-heading-actions">
+                {#if aiUndoHistory.length > 0}
+                  <button class="undo-ai-button" type="button" onclick={undoAiChange}>↶ Undo AI</button>
+                {/if}
+                <button class="round-button" type="button" onclick={openAiSettings} aria-label="AI Provider設定">⚙</button>
+              </div>
             </div>
 
             <div class="chat-scroll" aria-live="polite">
@@ -487,13 +689,33 @@
                   </div>
                 </article>
               {/each}
+              {#if aiBusy}
+                <article class="message assistant-message ai-thinking">
+                  <div class="ai-avatar" aria-hidden="true">✦</div>
+                  <div class="message-body"><p><span></span>変更案を生成しています…</p></div>
+                </article>
+              {/if}
+              {#if pendingProposal}
+                <AiProposalCard
+                  preview={pendingProposal}
+                  onapply={applyPendingProposal}
+                  oncancel={discardPendingProposal}
+                />
+              {/if}
+              {#if inspectorVisible}
+                <ProjectInspector
+                  findings={inspectionFindings}
+                  onclose={() => (inspectorVisible = false)}
+                  onrefresh={refreshInspector}
+                />
+              {/if}
             </div>
 
             <div class="composer-wrap">
               <div class="suggestions" aria-label="入力候補">
                 <button type="button" onclick={() => (draft = "主人公を『一樹』で追加")}>主人公を追加</button>
                 <button type="button" onclick={() => (draft = "次のシーンを考えて")}>次のシーン</button>
-                <button type="button" onclick={() => (draft = "設定の矛盾を確認して")}>矛盾を確認</button>
+                <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
               </div>
               <div class="composer">
                 <textarea
@@ -504,8 +726,11 @@
                   placeholder="作りたいものを話してください…"
                 ></textarea>
                 <div class="composer-footer">
+                  <button class="provider-indicator" type="button" onclick={openAiSettings}>
+                    <i></i>{providerLabel}
+                  </button>
                   <span>Enterで送信 · Shift+Enterで改行</span>
-                  <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim()} aria-label="送信">↑</button>
+                  <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim() || aiBusy} aria-label="送信">↑</button>
                 </div>
               </div>
             </div>
@@ -580,6 +805,19 @@
   onclose={() => (showNewProject = false)}
   onchoose={chooseProjectParent}
   oncreate={createProject}
+/>
+
+<AiSettingsModal
+  visible={showAiSettings}
+  native={aiGateway.native}
+  config={aiConfig}
+  {credentialRegistered}
+  busy={aiSettingsBusy}
+  error={aiSettingsError}
+  onclose={() => (showAiSettings = false)}
+  onconfigchange={updateAiConfig}
+  onsavecredential={saveAiCredential}
+  ondeletecredential={deleteAiCredential}
 />
 
 {#if notification}

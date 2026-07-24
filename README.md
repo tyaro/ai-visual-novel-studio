@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-現在はM2「制作フロー」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、クイックセーブ/ロードを含みます。AIプロバイダー接続とゲーム書き出しは未実装です。
+現在はM3「AI制作支援」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案を含みます。Windows向けゲーム書き出しは未実装です。
 
 ## できること
 
@@ -18,6 +18,11 @@ AIとの対話だけでビジュアルノベルを制作し、Windows向けに�
 - string、number、boolean変数と条件・効果を編集する
 - 開始シーンから分岐を試遊し、台詞履歴と変数値を確認する
 - Runtimeをクイックセーブし、Projectごとにロードして再開する
+- OpenAI Responses APIまたはローカルOllamaから構造化Project Command案を生成する
+- AI変更をEntity単位の差分で確認し、明示適用または破棄する
+- 適用したAI変更をUndoする
+- 設定矛盾、到達不能シーン、不足アセット、未使用変数を検査する
+- OpenAI APIキーをWindows資格情報マネージャーへ安全に保存する
 
 ## 必要な環境
 
@@ -36,6 +41,9 @@ pnpm tauri dev
 ```
 
 ブラウザー上でUIだけ確認する場合は `pnpm dev` を実行します。
+ブラウザー版のAIチャットは外部APIへ接続せず、決定的なデモ提案で差分確認フローを再現します。
+
+デスクトップ版のAI設定では、OpenAIの既定モデルに `gpt-5.6-sol`、Ollamaの既定endpointに `http://localhost:11434` を使用します。Ollama endpointはセキュリティのためloopbackだけを許可します。
 
 ## 検証
 
@@ -77,4 +85,5 @@ my-novel/
 - [ドメインモデルとAI Command設計 v0.1](docs/design/01-domain-and-command-design-v0.1.md)
 - [ローカルプロジェクト・ストレージ設計 v0.1](docs/design/02-local-project-storage-v0.1.md)
 - [制作フロー・Runtime設計 v0.1](docs/design/03-production-flow-runtime-v0.1.md)
+- [AI制作支援設計 v0.1](docs/design/04-ai-assistance-v0.1.md)
 - [MVPロードマップ](docs/roadmap.md)
