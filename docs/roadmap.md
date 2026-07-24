@@ -43,3 +43,10 @@
 - [x] versionと配布設定の自動検証
 - [x] 検査、ビルド、SHA-256 manifest生成の一括実行
 - [x] リリース手順と未署名版の注意事項
+
+## M6: Windowsリリース完全性・署名準備
+
+- [x] Authenticode状態を含むrelease manifest v2
+- [x] 成果物のSHA-256、revision、署名状態の独立検証
+- [x] Windows証明書ストアを使う一時署名設定
+- [x] 署名必須リリースと検証ゲート

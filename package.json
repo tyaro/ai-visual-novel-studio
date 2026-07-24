@@ -12,7 +12,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "release:verify": "node scripts/verify-release.mjs",
+    "release:verify-artifacts": "node scripts/verify-windows-artifacts.mjs",
+    "release:verify-artifacts:signed": "node scripts/verify-windows-artifacts.mjs --require-signature",
     "release:windows": "node scripts/release-windows.mjs",
+    "release:windows:signed": "node scripts/release-windows.mjs --require-signature",
     "tauri": "tauri"
   },
   "dependencies": {

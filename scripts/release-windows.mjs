@@ -2,68 +2,49 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
-  readFileSync,
-  statSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
-import { resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import {
   defaultRepositoryRoot,
   verifyReleaseConfiguration,
 } from "./verify-release.mjs";
+import {
+  createTauriSigningConfig,
+  createReleaseManifest,
+  inspectArtifactFile,
+  inspectAuthenticode,
+  resolveSigningConfiguration,
+  validateExpectedSignerThumbprint,
+  validateSignaturePair,
+  verifyReleaseManifest,
+} from "./windows-release-lib.mjs";
+import {
+  currentGitRevision,
+  run,
+  safeGitArguments,
+} from "./release-process.mjs";
 
-function run(command, args, options = {}) {
-  console.log(`\n==> ${options.label ?? [command, ...args].join(" ")}`);
-  const useCommandPrompt = process.platform === "win32" && command === "pnpm";
-  const executable = useCommandPrompt
-    ? (process.env.ComSpec ?? "cmd.exe")
-    : command;
-  const executableArguments = useCommandPrompt
-    ? ["/d", "/s", "/c", [command, ...args].join(" ")]
-    : args;
-  const result = spawnSync(executable, executableArguments, {
-    cwd: defaultRepositoryRoot,
-    encoding: options.capture ? "utf8" : undefined,
-    stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
-    windowsHide: true,
-  });
-
-  if (result.error) {
-    throw result.error;
+function parseArguments(args) {
+  const allowed = new Set(["--require-signature"]);
+  const unknown = args.filter((argument) => !allowed.has(argument));
+  if (unknown.length) {
+    throw new Error(`不明なoptionです: ${unknown.join(", ")}`);
   }
-
-  if (result.status !== 0) {
-    const detail = options.capture
-      ? [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
-      : "";
-    const failureMessage =
-      options.failureMessage ??
-      `${command}が終了コード${result.status}で失敗しました。`;
-    throw new Error(
-      `${failureMessage}${detail ? `\n${detail}` : ""}`,
-    );
-  }
-
-  return options.capture ? result.stdout.trim() : "";
-}
-
-function sha256(path) {
-  const hash = createHash("sha256");
-  const contents = readFileSync(path);
-  hash.update(contents);
-  return hash.digest("hex");
+  return {
+    requireSignature: args.includes("--require-signature"),
+  };
 }
 
 function assertCleanRepository() {
-  const safeRepositoryRoot = defaultRepositoryRoot.replaceAll("\\", "/");
   const status = run(
     "git",
     [
-      "-c",
-      `safe.directory=${safeRepositoryRoot}`,
+      ...safeGitArguments(),
       "status",
       "--porcelain",
       "--untracked-files=normal",
@@ -108,68 +89,112 @@ function findInstaller(version) {
   return candidates[0];
 }
 
-function collectArtifact(metadata, sourceRevision) {
+function createSigningOverlay(signingConfiguration) {
+  if (!signingConfiguration) {
+    return null;
+  }
+
+  const directory = mkdtempSync(
+    join(tmpdir(), "ai-visual-novel-studio-signing-"),
+  );
+  const path = resolve(directory, "tauri.signing.conf.json");
+  const config = createTauriSigningConfig(signingConfiguration);
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  return { directory, path };
+}
+
+function collectArtifact({
+  metadata,
+  sourceRevision,
+  requireSignature,
+  signingConfiguration,
+}) {
   const installer = findInstaller(metadata.version);
+  const application = resolve(
+    defaultRepositoryRoot,
+    "src-tauri",
+    "target",
+    "release",
+    "ai-visual-novel-studio.exe",
+  );
+  if (!existsSync(application)) {
+    throw new Error(`release版アプリ本体がありません: ${application}`);
+  }
+
+  const applicationSignature = inspectAuthenticode(application);
+  const sourceInstallerSignature = inspectAuthenticode(installer);
+  validateSignaturePair(
+    applicationSignature,
+    sourceInstallerSignature,
+    requireSignature,
+  );
+  validateExpectedSignerThumbprint(
+    applicationSignature,
+    sourceInstallerSignature,
+    signingConfiguration?.certificateThumbprint,
+  );
   const artifactDirectory = resolve(
     defaultRepositoryRoot,
     "artifacts",
     "windows",
     metadata.version,
   );
-  const artifact = resolve(
-    artifactDirectory,
-    installer.split(/[\\/]/).at(-1),
-  );
+  const artifact = resolve(artifactDirectory, installer.split(/[\\/]/).at(-1));
   mkdirSync(artifactDirectory, { recursive: true });
   copyFileSync(installer, artifact);
 
-  const file = {
-    name: artifact.split(/[\\/]/).at(-1),
-    bytes: statSync(artifact).size,
-    sha256: sha256(artifact),
-  };
-  const manifest = {
-    schemaVersion: 1,
-    productName: metadata.productName,
-    version: metadata.version,
-    identifier: metadata.identifier,
-    publisher: metadata.publisher,
-    target: metadata.target,
-    installer: "nsis",
-    signed: false,
+  const file = inspectArtifactFile(artifact);
+  const installerSignature = inspectAuthenticode(artifact);
+  validateExpectedSignerThumbprint(
+    applicationSignature,
+    installerSignature,
+    signingConfiguration?.certificateThumbprint,
+  );
+  const manifest = createReleaseManifest({
+    metadata,
     sourceRevision,
-    generatedAtUtc: new Date().toISOString(),
-    files: [file],
-  };
+    file,
+    applicationSignature,
+    installerSignature,
+    requireSignature,
+  });
   const manifestPath = resolve(artifactDirectory, "release-manifest.json");
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  verifyReleaseManifest({
+    manifest,
+    metadata,
+    sourceRevision,
+    artifactFile: inspectArtifactFile(artifact),
+    installerSignature: inspectAuthenticode(artifact),
+    requireSignature,
+  });
 
   console.log(
     [
-      "\nWindowsリリース成果物を生成しました。",
+      "\nWindowsリリース成果物を生成・検証しました。",
       `  Installer: ${artifact}`,
       `  Manifest:  ${manifestPath}`,
       `  SHA-256:   ${file.sha256}`,
+      `  Signature: ${installerSignature.status}`,
     ].join("\n"),
   );
 }
 
 function main() {
   if (process.platform !== "win32" || process.arch !== "x64") {
-    throw new Error("M5のrelease:windowsはWindows x64ホスト専用です。");
+    throw new Error("M6のrelease:windowsはWindows x64ホスト専用です。");
   }
 
+  const options = parseArguments(process.argv.slice(2));
   const metadata = verifyReleaseConfiguration();
-  assertCleanRepository();
-  const safeRepositoryRoot = defaultRepositoryRoot.replaceAll("\\", "/");
-  const sourceRevision = run(
-    "git",
-    ["-c", `safe.directory=${safeRepositoryRoot}`, "rev-parse", "HEAD"],
-    {
-      capture: true,
-      label: "Git revision取得",
-    },
+  const signingConfiguration = resolveSigningConfiguration(
+    process.env,
+    options.requireSignature,
   );
+  const requireSignature =
+    options.requireSignature || signingConfiguration !== null;
+  assertCleanRepository();
+  const sourceRevision = currentGitRevision();
 
   run("pnpm", ["check"]);
   run("pnpm", ["test"]);
@@ -190,8 +215,7 @@ function main() {
   run(
     "git",
     [
-      "-c",
-      `safe.directory=${safeRepositoryRoot}`,
+      ...safeGitArguments(),
       "diff",
       "--quiet",
       "--exit-code",
@@ -205,8 +229,24 @@ function main() {
     },
   );
 
-  run("pnpm", ["tauri", "build", "--bundles", "nsis"]);
-  collectArtifact(metadata, sourceRevision);
+  const signingOverlay = createSigningOverlay(signingConfiguration);
+  try {
+    const buildArguments = ["tauri", "build", "--bundles", "nsis"];
+    if (signingOverlay) {
+      buildArguments.push("--config", signingOverlay.path);
+    }
+    run("pnpm", buildArguments);
+    collectArtifact({
+      metadata,
+      sourceRevision,
+      requireSignature,
+      signingConfiguration,
+    });
+  } finally {
+    if (signingOverlay) {
+      rmSync(signingOverlay.directory, { recursive: true, force: true });
+    }
+  }
 }
 
 try {
