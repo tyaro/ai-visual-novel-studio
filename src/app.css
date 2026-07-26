@@ -205,12 +205,17 @@ button { color: inherit; }
 .ai-heading-actions { display: flex; align-items: center; gap: 7px; }
 .undo-ai-button { min-height: 30px; padding: 0 10px; border: 1px solid rgba(141,124,255,.25); border-radius: 8px; color: #aaa0e9; background: rgba(141,124,255,.08); cursor: pointer; font-size: 9px; font-weight: 600; }
 .undo-ai-button:hover { background: rgba(141,124,255,.15); }
+.reset-chat-button { min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; color: #898c99; background: #181923; cursor: pointer; font-size: 9px; }
+.reset-chat-button:hover { color: #c5c7d0; background: #22232e; }
+.reset-chat-button:disabled { opacity: .45; cursor: default; }
 .provider-indicator { display: inline-flex; align-items: center; gap: 5px; max-width: 155px; padding: 0; border: 0; color: #9188ca; background: transparent; cursor: pointer; font-size: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .provider-indicator i { flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%; background: #7cddaa; box-shadow: 0 0 7px rgba(124,221,170,.5); }
 .composer-footer { gap: 8px; }
 .composer-footer > span { margin-left: auto; }
 .ai-thinking .message-body p { color: #9a9dab; }
 .ai-thinking .message-body p > span { display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: #9b8cf2; box-shadow: 0 0 0 0 rgba(155,140,242,.45); animation: ai-pulse 1.2s infinite; }
+.ai-error-message .ai-avatar { color: #f3bbbb; background: rgba(180,73,73,.18); }
+.ai-error-message .message-body p { color: #d4a7a7; }
 @keyframes ai-pulse { 65% { box-shadow: 0 0 0 7px rgba(155,140,242,0); } }
 
 .ai-proposal-card, .inspector-card { margin: 3px 0 20px 37px; padding: 16px; border: 1px solid rgba(141,124,255,.25); border-radius: 13px; background: linear-gradient(145deg, rgba(39,35,59,.94), rgba(25,26,36,.98)); box-shadow: 0 13px 30px rgba(0,0,0,.2); }

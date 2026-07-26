@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createBlankProject } from "../domain/project";
 import { sampleProject } from "../domain/sample-project";
 import { assertAiProposal, BrowserAiGateway } from "./gateway";
 
@@ -8,6 +9,9 @@ describe("BrowserAiGateway", () => {
     const proposal = await gateway.generateProposal({
       provider: { type: "openai", model: "gpt-5.6-sol" },
       prompt: "主人公を『奏』にして",
+      conversation: [
+        { role: "assistant", content: "主人公の名前を教えてください。" },
+      ],
       project: structuredClone(sampleProject),
     });
 
@@ -18,6 +22,20 @@ describe("BrowserAiGateway", () => {
       payload: { name: "奏" },
     });
     expect(sampleProject.characters.some((character) => character.name === "奏")).toBe(false);
+  });
+
+  it("asks a follow-up question before changing an underspecified blank project", async () => {
+    const proposal = await new BrowserAiGateway().generateProposal({
+      provider: { type: "openai", model: "gpt-5.6-sol" },
+      prompt: "学園恋愛ゲームを作りたい",
+      conversation: [
+        { role: "assistant", content: "どんな物語を作りたいですか？" },
+      ],
+      project: createBlankProject("会話テスト"),
+    });
+
+    expect(proposal.commands).toEqual([]);
+    expect(proposal.summary).toContain("主人公");
   });
 
   it("rejects asset commands and malformed envelopes at the trust boundary", () => {

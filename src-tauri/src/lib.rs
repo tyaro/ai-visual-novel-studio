@@ -11,8 +11,9 @@ use domain::Project;
 use error::{CommandError, CommandResult};
 use runtime::{GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest, LaunchContext};
 use storage::{
-    AutosaveReceipt, CreateProjectRequest, ImportAssetRequest, ImportedAsset, ProjectSession,
-    RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest, SaveProjectRequest,
+    AutosaveReceipt, ChatHistoryRequest, ChatMessage, CreateProjectRequest, ImportAssetRequest,
+    ImportedAsset, ProjectSession, RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest,
+    SaveChatHistoryRequest, SaveProjectRequest,
 };
 
 async fn run_blocking<T, F>(operation: F) -> CommandResult<T>
@@ -78,6 +79,21 @@ async fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<Runtim
 #[tauri::command]
 async fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<domain::RuntimeState> {
     run_blocking(move || storage::load_runtime_state(request)).await
+}
+
+#[tauri::command]
+async fn load_chat_history(request: ChatHistoryRequest) -> CommandResult<Vec<ChatMessage>> {
+    run_blocking(move || storage::load_chat_history(request)).await
+}
+
+#[tauri::command]
+async fn save_chat_history(request: SaveChatHistoryRequest) -> CommandResult<()> {
+    run_blocking(move || storage::save_chat_history(request)).await
+}
+
+#[tauri::command]
+async fn clear_chat_history(request: ChatHistoryRequest) -> CommandResult<()> {
+    run_blocking(move || storage::clear_chat_history(request)).await
 }
 
 #[tauri::command]
@@ -150,6 +166,9 @@ pub fn run() {
             load_asset_thumbnail,
             save_runtime_state,
             load_runtime_state,
+            load_chat_history,
+            save_chat_history,
+            clear_chat_history,
             build_windows_game,
             get_launch_context,
             load_game_asset,

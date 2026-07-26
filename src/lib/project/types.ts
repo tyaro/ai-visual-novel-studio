@@ -1,3 +1,4 @@
+import type { ChatMessage } from "../ai/types";
 import type { Asset, AssetType, Project, RuntimeState } from "../domain/types";
 
 export interface RecoveryInfo {
@@ -53,6 +54,15 @@ export interface RuntimeSaveReceipt {
   savedAt: string;
 }
 
+export interface ChatHistoryRequest {
+  rootPath: string;
+  projectId: string;
+}
+
+export interface SaveChatHistoryRequest extends ChatHistoryRequest {
+  messages: ChatMessage[];
+}
+
 export interface BuildWindowsGameRequest {
   rootPath: string;
   outputParent: string;
@@ -78,6 +88,9 @@ export interface ProjectGateway {
   loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
   saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt>;
   loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState>;
+  loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]>;
+  saveChatHistory(request: SaveChatHistoryRequest): Promise<void>;
+  clearChatHistory(request: ChatHistoryRequest): Promise<void>;
   buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt>;
 }
 

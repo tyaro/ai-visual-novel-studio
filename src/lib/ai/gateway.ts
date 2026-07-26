@@ -49,6 +49,17 @@ export class BrowserAiGateway implements AiGateway {
     const existing = request.project.characters.find(
       (character) => character.role === "protagonist",
     );
+    const hasPriorUserTurn = request.conversation.some(
+      (turn) => turn.role === "user",
+    );
+    if (!existing && !quotedName && !hasPriorUserTurn) {
+      return {
+        provider: "browser-demo",
+        model: "deterministic-demo",
+        summary: "主人公はどんな人物ですか？ 名前、立場、性格を教えてください。",
+        commands: [],
+      };
+    }
     const name = quotedName || existing?.name || "一樹";
     return {
       provider: "browser-demo",

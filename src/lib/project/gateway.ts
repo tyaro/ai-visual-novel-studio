@@ -1,4 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  CHAT_HISTORY_MAX_BYTES,
+  CHAT_HISTORY_MAX_MESSAGES,
+  CHAT_MESSAGE_MAX_CHARS,
+  CHAT_MESSAGE_LABEL_MAX_CHARS,
+} from "../ai/conversation";
+import type { ChatMessage } from "../ai/types";
 import { assertProject } from "../domain/schema";
 import { createBlankProject } from "../domain/project";
 import type { Project, RuntimeState, VariableValue } from "../domain/types";
@@ -6,6 +13,7 @@ import type {
   AutosaveReceipt,
   BuildReceipt,
   BuildWindowsGameRequest,
+  ChatHistoryRequest,
   CreateProjectRequest,
   ImportAssetRequest,
   ImportedAsset,
@@ -16,6 +24,7 @@ import type {
   RuntimeSaveReceipt,
   RuntimeSaveRequest,
   SaveProjectRequest,
+  SaveChatHistoryRequest,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -67,6 +76,18 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
     return assertRuntimeState(await invoke("load_runtime_state", { request }));
+  }
+
+  async loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]> {
+    return assertChatMessages(await invoke("load_chat_history", { request }));
+  }
+
+  async saveChatHistory(request: SaveChatHistoryRequest): Promise<void> {
+    await invoke("save_chat_history", { request });
+  }
+
+  async clearChatHistory(request: ChatHistoryRequest): Promise<void> {
+    await invoke("clear_chat_history", { request });
   }
 
   async buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt> {
@@ -152,8 +173,37 @@ export class BrowserProjectGateway implements ProjectGateway {
     return assertRuntimeState(JSON.parse(raw));
   }
 
+  async loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]> {
+    this.assertProjectId(request);
+    const raw = this.records.get(chatHistoryKey(request.rootPath));
+    return raw ? assertChatMessages(JSON.parse(raw)) : [];
+  }
+
+  async saveChatHistory(request: SaveChatHistoryRequest): Promise<void> {
+    this.assertProjectId(request);
+    this.records.set(
+      chatHistoryKey(request.rootPath),
+      JSON.stringify(assertChatMessages(request.messages)),
+    );
+  }
+
+  async clearChatHistory(request: ChatHistoryRequest): Promise<void> {
+    this.assertProjectId(request);
+    this.records.delete(chatHistoryKey(request.rootPath));
+  }
+
   async buildWindowsGame(_request: BuildWindowsGameRequest): Promise<BuildReceipt> {
     throw operationError("TAURI_REQUIRED", "Windows向けBuildはデスクトップアプリで利用できます。");
+  }
+
+  private assertProjectId(request: ChatHistoryRequest): void {
+    const raw = this.records.get(mainKey(request.rootPath));
+    if (!raw) {
+      throw operationError("PROJECT_NOT_FOUND", "保存先のプロジェクトが見つかりません。");
+    }
+    if (assertProject(JSON.parse(raw)).id !== request.projectId) {
+      throw operationError("CHAT_PROJECT_MISMATCH", "会話履歴は別のProjectのデータです。");
+    }
   }
 }
 
@@ -195,6 +245,10 @@ function autosaveKey(rootPath: string): string {
 
 function runtimeKey(rootPath: string, slot: string): string {
   return `${rootPath}::runtime::${slot}`;
+}
+
+function chatHistoryKey(rootPath: string): string {
+  return `${rootPath}::chat-history`;
 }
 
 function slug(value: string): string {
@@ -246,5 +300,47 @@ function isVariableRecord(input: unknown): input is Record<string, VariableValue
         typeof value === "number" ||
         typeof value === "boolean",
     )
+  );
+}
+
+function assertChatMessages(input: unknown): ChatMessage[] {
+  if (
+    !Array.isArray(input) ||
+    input.length > CHAT_HISTORY_MAX_MESSAGES ||
+    new TextEncoder().encode(JSON.stringify(input)).length > CHAT_HISTORY_MAX_BYTES ||
+    input.some(
+      (message) =>
+        typeof message !== "object" ||
+        message === null ||
+        typeof message.id !== "string" ||
+        !message.id.trim() ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string" ||
+        !message.content.trim() ||
+        message.content.length > CHAT_MESSAGE_MAX_CHARS ||
+        typeof message.createdAt !== "string" ||
+        !message.createdAt.trim() ||
+        (message.commandLabel !== undefined &&
+          (typeof message.commandLabel !== "string" ||
+            !message.commandLabel.trim() ||
+            message.commandLabel.length > CHAT_MESSAGE_LABEL_MAX_CHARS)),
+    )
+  ) {
+    throw operationError("INVALID_CHAT_HISTORY", "会話履歴の形式が不正です。");
+  }
+  const messages = input as ChatMessage[];
+  if (
+    new Set(messages.map((message) => message.id)).size !== messages.length ||
+    messages.some((message) => !isRfc3339Timestamp(message.createdAt))
+  ) {
+    throw operationError("INVALID_CHAT_HISTORY", "会話履歴の形式が不正です。");
+  }
+  return structuredClone(messages);
+}
+
+function isRfc3339Timestamp(value: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    !Number.isNaN(Date.parse(value))
   );
 }

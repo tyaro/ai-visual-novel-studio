@@ -5,9 +5,23 @@ export type AiProviderConfig =
   | { type: "openai"; model: string }
   | { type: "ollama"; model: string; endpoint: string };
 
+export type AiConversationRole = "user" | "assistant";
+
+export interface AiConversationTurn {
+  role: AiConversationRole;
+  content: string;
+}
+
+export interface ChatMessage extends AiConversationTurn {
+  id: string;
+  createdAt: string;
+  commandLabel?: string;
+}
+
 export interface GenerateAiProposalRequest {
   provider: AiProviderConfig;
   prompt: string;
+  conversation: AiConversationTurn[];
   project: Project;
 }
 

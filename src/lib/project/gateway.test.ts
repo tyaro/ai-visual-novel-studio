@@ -55,6 +55,109 @@ describe("BrowserProjectGateway", () => {
     );
   });
 
+  it("saves, loads, and clears chat history per project", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "会話テスト",
+    });
+    const messages = [
+      {
+        id: "message-1",
+        role: "assistant" as const,
+        content: "主人公について教えてください。",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "message-2",
+        role: "user" as const,
+        content: "内気な高校生です。",
+        createdAt: "2026-01-01T00:01:00Z",
+      },
+    ];
+
+    await gateway.saveChatHistory({
+      rootPath: created.rootPath,
+      projectId: created.project.id,
+      messages,
+    });
+    expect(
+      await gateway.loadChatHistory({
+        rootPath: created.rootPath,
+        projectId: created.project.id,
+      }),
+    ).toEqual(messages);
+
+    await gateway.clearChatHistory({
+      rootPath: created.rootPath,
+      projectId: created.project.id,
+    });
+    expect(
+      await gateway.loadChatHistory({
+        rootPath: created.rootPath,
+        projectId: created.project.id,
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects invalid or oversized browser chat history", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "会話上限テスト",
+    });
+    const request = {
+      rootPath: created.rootPath,
+      projectId: created.project.id,
+    };
+
+    await expect(
+      gateway.saveChatHistory({
+        ...request,
+        messages: [
+          {
+            id: "duplicate",
+            role: "user",
+            content: "first",
+            createdAt: "2026-01-01T00:00:00Z",
+          },
+          {
+            id: "duplicate",
+            role: "assistant",
+            content: "second",
+            createdAt: "2026-01-01T00:01:00Z",
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CHAT_HISTORY" });
+
+    await expect(
+      gateway.saveChatHistory({
+        ...request,
+        messages: [
+          {
+            id: "bad-date",
+            role: "assistant",
+            content: "invalid timestamp",
+            createdAt: "2026-01-01",
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CHAT_HISTORY" });
+
+    await expect(
+      gateway.saveChatHistory({
+        ...request,
+        messages: Array.from({ length: 70 }, (_, index) => ({
+          id: `message-${index}`,
+          role: "user" as const,
+          content: "あ".repeat(3_000),
+          createdAt: "2026-01-01T00:00:00Z",
+        })),
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CHAT_HISTORY" });
+  });
+
   it("keeps Windows packaging behind the native gateway boundary", async () => {
     const gateway = new BrowserProjectGateway();
 

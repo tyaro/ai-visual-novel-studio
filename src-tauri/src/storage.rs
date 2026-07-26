@@ -19,6 +19,12 @@ use uuid::Uuid;
 
 const PROJECT_FILE_NAME: &str = "project.json";
 const AUTOSAVE_RELATIVE_PATH: &str = ".autosave/project.autosave.json";
+const CHAT_HISTORY_RELATIVE_PATH: &str = ".studio/chat-history.json";
+const CHAT_HISTORY_VERSION: u32 = 1;
+const MAX_CHAT_MESSAGES: usize = 200;
+const MAX_CHAT_MESSAGE_CHARS: usize = 8_000;
+const MAX_CHAT_LABEL_CHARS: usize = 200;
+const MAX_CHAT_HISTORY_BYTES: u64 = 512 * 1024;
 const RUNTIME_SAVE_VERSION: u32 = 1;
 const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 250 * 1024 * 1024;
@@ -98,6 +104,48 @@ pub struct RuntimeLoadRequest {
 pub struct RuntimeSaveReceipt {
     pub slot: String,
     pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatHistoryRequest {
+    pub root_path: String,
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveChatHistoryRequest {
+    pub root_path: String,
+    pub project_id: String,
+    pub messages: Vec<ChatMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: String,
+    pub role: ChatRole,
+    pub content: String,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatHistoryEnvelope {
+    version: u32,
+    project_id: String,
+    updated_at: String,
+    messages: Vec<ChatMessage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,6 +479,137 @@ pub fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<RuntimeS
     Ok(envelope.state)
 }
 
+pub fn load_chat_history(request: ChatHistoryRequest) -> CommandResult<Vec<ChatMessage>> {
+    let root = chat_project_root(&request)?;
+    let path = root.join(CHAT_HISTORY_RELATIVE_PATH);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(CommandError::io("AI会話履歴の情報を読み取れません", error)),
+    };
+    if metadata.len() > MAX_CHAT_HISTORY_BYTES {
+        return Err(CommandError::new(
+            "CHAT_HISTORY_TOO_LARGE",
+            "AI会話履歴が512 KiBの上限を超えています。",
+        ));
+    }
+    let bytes =
+        fs::read(&path).map_err(|error| CommandError::io("AI会話履歴を読み込めません", error))?;
+    let envelope: ChatHistoryEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "CHAT_HISTORY_JSON",
+            format!("AI会話履歴の形式が不正です: {error}"),
+        )
+    })?;
+    if envelope.version != CHAT_HISTORY_VERSION {
+        return Err(CommandError::new(
+            "CHAT_HISTORY_VERSION",
+            format!("AI会話履歴version {} は未対応です。", envelope.version),
+        ));
+    }
+    if envelope.project_id != request.project_id {
+        return Err(CommandError::new(
+            "CHAT_PROJECT_MISMATCH",
+            "AI会話履歴は別のProjectのデータです。",
+        ));
+    }
+    validate_chat_messages(&envelope.messages)?;
+    Ok(envelope.messages)
+}
+
+pub fn save_chat_history(request: SaveChatHistoryRequest) -> CommandResult<()> {
+    let root = chat_project_root(&ChatHistoryRequest {
+        root_path: request.root_path,
+        project_id: request.project_id.clone(),
+    })?;
+    validate_chat_messages(&request.messages)?;
+    let envelope = ChatHistoryEnvelope {
+        version: CHAT_HISTORY_VERSION,
+        project_id: request.project_id,
+        updated_at: Utc::now().to_rfc3339(),
+        messages: request.messages,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&envelope).map_err(|error| {
+        CommandError::new(
+            "CHAT_HISTORY_JSON",
+            format!("AI会話履歴を生成できません: {error}"),
+        )
+    })?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_CHAT_HISTORY_BYTES {
+        return Err(CommandError::new(
+            "CHAT_HISTORY_TOO_LARGE",
+            "AI会話履歴が512 KiBの上限を超えています。",
+        ));
+    }
+    atomic_write_bytes(&root.join(CHAT_HISTORY_RELATIVE_PATH), &bytes)
+}
+
+pub fn clear_chat_history(request: ChatHistoryRequest) -> CommandResult<()> {
+    let root = chat_project_root(&request)?;
+    let path = root.join(CHAT_HISTORY_RELATIVE_PATH);
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CommandError::io("AI会話履歴を削除できません", error)),
+    }
+}
+
+fn chat_project_root(request: &ChatHistoryRequest) -> CommandResult<PathBuf> {
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    if project.id != request.project_id {
+        return Err(CommandError::new(
+            "CHAT_PROJECT_MISMATCH",
+            "AI会話履歴のProject IDが一致しません。",
+        ));
+    }
+    Ok(root)
+}
+
+fn validate_chat_messages(messages: &[ChatMessage]) -> CommandResult<()> {
+    if messages.len() > MAX_CHAT_MESSAGES {
+        return Err(CommandError::new(
+            "CHAT_HISTORY_LIMIT",
+            format!("AI会話履歴は{MAX_CHAT_MESSAGES}件以内で保存してください。"),
+        ));
+    }
+    let mut ids = std::collections::HashSet::new();
+    for message in messages {
+        if message.id.trim().is_empty() || !ids.insert(message.id.as_str()) {
+            return Err(CommandError::new(
+                "CHAT_HISTORY_MESSAGE",
+                "AI会話履歴のMessage IDは必須で、重複できません。",
+            ));
+        }
+        if message.content.trim().is_empty()
+            || message.content.chars().count() > MAX_CHAT_MESSAGE_CHARS
+        {
+            return Err(CommandError::new(
+                "CHAT_HISTORY_MESSAGE",
+                format!("AI会話メッセージは1〜{MAX_CHAT_MESSAGE_CHARS}文字で指定してください。"),
+            ));
+        }
+        if DateTime::parse_from_rfc3339(&message.created_at).is_err() {
+            return Err(CommandError::new(
+                "CHAT_HISTORY_MESSAGE",
+                "AI会話メッセージの作成日時が不正です。",
+            ));
+        }
+        if message.command_label.as_ref().is_some_and(|label| {
+            label.trim().is_empty() || label.chars().count() > MAX_CHAT_LABEL_CHARS
+        }) {
+            return Err(CommandError::new(
+                "CHAT_HISTORY_MESSAGE",
+                format!(
+                    "AI会話メッセージの状態表示は1〜{MAX_CHAT_LABEL_CHARS}文字で指定してください。"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn session_for(root: PathBuf, project: Project) -> CommandResult<ProjectSession> {
     let project_file = root.join(PROJECT_FILE_NAME);
     let recovery = recovery_info(&root, &project)?;
@@ -464,6 +643,7 @@ fn create_project_directories(root: &Path) -> CommandResult<()> {
     for relative in [
         ".autosave",
         ".runtime/saves",
+        ".studio",
         "assets/.thumbnails",
         "assets/backgrounds",
         "assets/characters",
@@ -978,6 +1158,133 @@ mod tests {
         assert!(Path::new(&created.root_path)
             .join(".runtime/saves/quick.json")
             .is_file());
+    }
+
+    #[test]
+    fn saves_loads_and_clears_chat_history() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Chat History Test".to_string(),
+        })
+        .unwrap();
+        let request = ChatHistoryRequest {
+            root_path: created.root_path.clone(),
+            project_id: created.project.id.clone(),
+        };
+        let messages = vec![
+            ChatMessage {
+                id: "message-1".to_string(),
+                role: ChatRole::Assistant,
+                content: "どんな主人公にしますか？".to_string(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+                command_label: None,
+            },
+            ChatMessage {
+                id: "message-2".to_string(),
+                role: ChatRole::User,
+                content: "内気な高校生です。".to_string(),
+                created_at: "2026-01-01T00:01:00Z".to_string(),
+                command_label: Some("回答".to_string()),
+            },
+        ];
+
+        fs::remove_dir_all(Path::new(&request.root_path).join(".studio")).unwrap();
+        assert!(load_chat_history(request.clone()).unwrap().is_empty());
+        save_chat_history(SaveChatHistoryRequest {
+            root_path: request.root_path.clone(),
+            project_id: request.project_id.clone(),
+            messages: messages.clone(),
+        })
+        .unwrap();
+        assert_eq!(load_chat_history(request.clone()).unwrap(), messages);
+        assert!(Path::new(&request.root_path)
+            .join(CHAT_HISTORY_RELATIVE_PATH)
+            .is_file());
+
+        clear_chat_history(request.clone()).unwrap();
+        assert!(load_chat_history(request).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_chat_history_for_another_project_and_invalid_messages() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Chat Validation Test".to_string(),
+        })
+        .unwrap();
+        let mismatch = load_chat_history(ChatHistoryRequest {
+            root_path: created.root_path.clone(),
+            project_id: "another-project".to_string(),
+        })
+        .unwrap_err();
+        assert_eq!(mismatch.code, "CHAT_PROJECT_MISMATCH");
+
+        let root_path = created.root_path;
+        let project_id = created.project.id;
+        let invalid = save_chat_history(SaveChatHistoryRequest {
+            root_path: root_path.clone(),
+            project_id: project_id.clone(),
+            messages: vec![ChatMessage {
+                id: "message-empty".to_string(),
+                role: ChatRole::User,
+                content: " ".to_string(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+                command_label: None,
+            }],
+        })
+        .unwrap_err();
+        assert_eq!(invalid.code, "CHAT_HISTORY_MESSAGE");
+
+        let duplicate = ChatMessage {
+            id: "message-duplicate".to_string(),
+            role: ChatRole::User,
+            content: "同じIDです。".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            command_label: None,
+        };
+        let duplicate_error = save_chat_history(SaveChatHistoryRequest {
+            root_path: root_path.clone(),
+            project_id: project_id.clone(),
+            messages: vec![duplicate.clone(), duplicate],
+        })
+        .unwrap_err();
+        assert_eq!(duplicate_error.code, "CHAT_HISTORY_MESSAGE");
+
+        let too_many = (0..=MAX_CHAT_MESSAGES)
+            .map(|index| ChatMessage {
+                id: format!("message-{index}"),
+                role: ChatRole::Assistant,
+                content: "上限テスト".to_string(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+                command_label: None,
+            })
+            .collect();
+        let count_error = save_chat_history(SaveChatHistoryRequest {
+            root_path: root_path.clone(),
+            project_id: project_id.clone(),
+            messages: too_many,
+        })
+        .unwrap_err();
+        assert_eq!(count_error.code, "CHAT_HISTORY_LIMIT");
+
+        let oversized = (0..MAX_CHAT_MESSAGES)
+            .map(|index| ChatMessage {
+                id: format!("large-message-{index}"),
+                role: ChatRole::User,
+                content: "あ".repeat(MAX_CHAT_MESSAGE_CHARS),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+                command_label: None,
+            })
+            .collect();
+        let size_error = save_chat_history(SaveChatHistoryRequest {
+            root_path,
+            project_id,
+            messages: oversized,
+        })
+        .unwrap_err();
+        assert_eq!(size_error.code, "CHAT_HISTORY_TOO_LARGE");
     }
 
     #[test]

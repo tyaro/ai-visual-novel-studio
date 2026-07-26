@@ -10,11 +10,19 @@
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
+  import {
+    buildAiConversationContext,
+    CHAT_MESSAGE_MAX_CHARS,
+    createChatMessage,
+    createConversationGreeting,
+    trimChatHistory,
+  } from "./lib/ai/conversation";
   import { createAiGateway } from "./lib/ai/gateway";
   import { previewAiProposal, type AiProposalPreview } from "./lib/ai/proposal";
   import {
     DEFAULT_AI_PROVIDER,
     type AiProviderConfig,
+    type ChatMessage,
   } from "./lib/ai/types";
   import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
   import { inspectProject } from "./lib/domain/inspector";
@@ -28,13 +36,6 @@
   } from "./lib/project/dialogs";
   import { createProjectGateway, normalizeProjectError } from "./lib/project/gateway";
   import type { BuildReceipt, ProjectSession } from "./lib/project/types";
-
-  type ChatMessage = {
-    id: number;
-    role: "assistant" | "user";
-    content: string;
-    commandLabel?: string;
-  };
 
   const gateway = createProjectGateway();
   const aiGateway = createAiGateway();
@@ -62,11 +63,14 @@
   let buildResult: BuildReceipt | null = null;
 
   let draft = "";
-  let nextMessageId = 4;
   let aiConfig = loadAiConfig();
   let aiBusy = false;
+  let aiInlineError = "";
   let pendingProposal: AiProposalPreview | null = null;
+  let pendingProposalMessageId: string | null = null;
   let aiUndoHistory: Project[] = [];
+  let chatHistoryBusy = false;
+  let chatSaveChain: Promise<void> = Promise.resolve();
   let showAiSettings = false;
   let aiSettingsBusy = false;
   let aiSettingsError = "";
@@ -76,24 +80,7 @@
   let editorMode: "chat" | "characters" | "story" | "variables" = "chat";
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
-  let messages: ChatMessage[] = [
-    {
-      id: 1,
-      role: "assistant",
-      content: "どんな物語を作りたいですか？ 世界観や登場人物を一言から教えてください。",
-    },
-    {
-      id: 2,
-      role: "user",
-      content: "卒業前の学園を舞台に、幼なじみとの約束を思い出す物語にしたい。",
-    },
-    {
-      id: 3,
-      role: "assistant",
-      content: "プロローグとヒロインの「あかり」を用意しました。右側のプレビューで冒頭を確認できます。",
-      commandLabel: "2件の変更を適用済み",
-    },
-  ];
+  let messages: ChatMessage[] = [createConversationGreeting()];
 
   const assetTypes: Array<{ id: AssetType | "all"; label: string }> = [
     { id: "all", label: "すべて" },
@@ -155,14 +142,6 @@
         title: newProjectTitle.trim(),
       });
       await activateSession(created);
-      messages = [
-        {
-          id: nextMessageId++,
-          role: "assistant",
-          content: `「${created.project.title}」を作成しました。まず登場人物や舞台について教えてください。`,
-          commandLabel: "project.json を作成",
-        },
-      ];
       showNewProject = false;
       notify("新しいプロジェクトを作成しました。", "success");
     } catch (error) {
@@ -180,14 +159,6 @@
       if (!selected) return;
       const opened = await gateway.openProject(selected);
       await activateSession(opened);
-      messages = [
-        {
-          id: nextMessageId++,
-          role: "assistant",
-          content: `「${opened.project.title}」を開きました。続きを一緒に作りましょう。`,
-          commandLabel: "Project JSONを検証済み",
-        },
-      ];
       notify("プロジェクトを開きました。", "success");
     } catch (error) {
       notify(normalizeProjectError(error).message, "error");
@@ -276,6 +247,9 @@
     busyAction = "recover";
     try {
       project = await gateway.recoverProject(session.rootPath);
+      if (pendingProposalMessageId) {
+        settlePendingProposal("変更案 · Project復旧により破棄");
+      }
       clearAiTransientState();
       session = { ...session, recovery: undefined };
       isDirty = true;
@@ -346,15 +320,22 @@
 
   async function sendMessage(): Promise<void> {
     const prompt = draft.trim();
-    if (!prompt || aiBusy) return;
-    messages = [...messages, { id: nextMessageId++, role: "user", content: prompt }];
-    draft = "";
+    if (!prompt || aiBusy || chatHistoryBusy) return;
+    const conversation = buildAiConversationContext(messages);
+    if (pendingProposalMessageId) {
+      settlePendingProposal("変更案 · 新しい依頼により破棄");
+    }
     pendingProposal = null;
+    pendingProposalMessageId = null;
+    setMessages([...messages, createChatMessage("user", prompt)]);
+    draft = "";
+    aiInlineError = "";
     aiBusy = true;
     try {
       const proposal = await aiGateway.generateProposal({
         provider: structuredClone(aiConfig),
         prompt,
+        conversation,
         project: structuredClone(project),
       });
       const result = previewAiProposal(project, proposal);
@@ -364,29 +345,27 @@
           message: `${result.commandIndex + 1}件目の変更を検証できません: ${result.error.message}`,
         };
       }
-      messages = [
+      const assistantMessage = createChatMessage(
+        "assistant",
+        proposal.summary,
+        result.preview.changes.length > 0
+          ? `${proposal.commands.length}件の変更案 · 未適用`
+          : "確認・Projectへの差分なし",
+      );
+      const nextMessages = [
         ...messages,
-        {
-          id: nextMessageId++,
-          role: "assistant",
-          content: proposal.summary,
-          commandLabel:
-            result.preview.changes.length > 0
-              ? `${proposal.commands.length}件の変更案 · 未適用`
-              : "Projectへの差分なし",
-        },
+        assistantMessage,
       ];
-      pendingProposal = result.preview.changes.length > 0 ? result.preview : null;
+      if (result.preview.changes.length > 0) {
+        messages = trimChatHistory(nextMessages);
+        pendingProposal = result.preview;
+        pendingProposalMessageId = assistantMessage.id;
+      } else {
+        setMessages(nextMessages);
+      }
     } catch (error) {
       const normalized = normalizeProjectError(error);
-      messages = [
-        ...messages,
-        {
-          id: nextMessageId++,
-          role: "assistant",
-          content: `変更案を生成できませんでした。${normalized.message}`,
-        },
-      ];
+      aiInlineError = `変更案を生成できませんでした。${normalized.message}`;
       if (normalized.code === "AI_CREDENTIAL_MISSING") {
         showAiSettings = true;
         aiSettingsError = normalized.message;
@@ -404,28 +383,13 @@
     const nextProject = pendingProposal.nextProject;
     pendingProposal = null;
     markProjectDirty(nextProject, true);
-    messages = [
-      ...messages,
-      {
-        id: nextMessageId++,
-        role: "assistant",
-        content: "確認された変更をProjectへ適用しました。必要なら直前の状態へ戻せます。",
-        commandLabel: `${appliedCount}件のProject Commandを適用済み`,
-      },
-    ];
+    settlePendingProposal(`${appliedCount}件の変更 · 適用済み`);
     notify("AIの変更案を適用しました。", "success");
   }
 
   function discardPendingProposal(): void {
     pendingProposal = null;
-    messages = [
-      ...messages,
-      {
-        id: nextMessageId++,
-        role: "assistant",
-        content: "変更案を破棄しました。Projectは変更されていません。",
-      },
-    ];
+    settlePendingProposal("変更案 · 破棄済み");
   }
 
   function undoAiChange(): void {
@@ -434,16 +398,68 @@
     aiUndoHistory = aiUndoHistory.slice(0, -1);
     pendingProposal = null;
     markProjectDirty(structuredClone(previous), true);
-    messages = [
+    setMessages([
       ...messages,
-      {
-        id: nextMessageId++,
-        role: "assistant",
-        content: "直前に適用したAI変更を元に戻しました。",
-        commandLabel: "Undoを適用",
-      },
-    ];
+      createChatMessage(
+        "assistant",
+        "直前に適用したAI変更を元に戻しました。",
+        "Undoを適用",
+      ),
+    ]);
     notify("AI変更を元に戻しました。", "success");
+  }
+
+  function settlePendingProposal(commandLabel: string): void {
+    const messageId = pendingProposalMessageId;
+    pendingProposalMessageId = null;
+    if (!messageId) return;
+    setMessages(
+      messages.map((message) =>
+        message.id === messageId ? { ...message, commandLabel } : message,
+      ),
+    );
+  }
+
+  async function resetConversation(): Promise<void> {
+    if (
+      chatHistoryBusy ||
+      !window.confirm("このProjectのAI会話履歴をリセットしますか？ Project本体は変更されません。")
+    ) {
+      return;
+    }
+    const activeSession = session;
+    const previousMessages = messages;
+    const previousPendingProposal = pendingProposal;
+    const previousPendingProposalMessageId = pendingProposalMessageId;
+    const previousAiUndoHistory = aiUndoHistory;
+    clearAiTransientState();
+    aiInlineError = "";
+    const greeting = createConversationGreeting(project.title);
+    messages = [greeting];
+    if (!activeSession) return;
+
+    chatHistoryBusy = true;
+    try {
+      await chatSaveChain.catch(() => undefined);
+      await gateway.clearChatHistory({
+        rootPath: activeSession.rootPath,
+        projectId: activeSession.project.id,
+      });
+      await gateway.saveChatHistory({
+        rootPath: activeSession.rootPath,
+        projectId: activeSession.project.id,
+        messages: [greeting],
+      });
+      notify("AI会話履歴をリセットしました。", "success");
+    } catch (error) {
+      messages = previousMessages;
+      pendingProposal = previousPendingProposal;
+      pendingProposalMessageId = previousPendingProposalMessageId;
+      aiUndoHistory = previousAiUndoHistory;
+      notify(normalizeProjectError(error).message, "error");
+    } finally {
+      chatHistoryBusy = false;
+    }
   }
 
   function openInspector(): void {
@@ -466,7 +482,10 @@
   }
 
   function markProjectDirty(nextProject: Project, preserveAiHistory = false): void {
-    if (!preserveAiHistory) clearAiTransientState();
+    if (!preserveAiHistory) {
+      if (pendingProposalMessageId) settlePendingProposal("変更案 · Project編集により破棄");
+      clearAiTransientState();
+    }
     project = nextProject;
     isDirty = true;
     scheduleAutosave();
@@ -504,7 +523,51 @@
     autosaveState = "idle";
     lastAutosavedAt = "";
     thumbnails = {};
-    await refreshThumbnails(nextSession);
+    await Promise.all([refreshThumbnails(nextSession), restoreChatHistory(nextSession)]);
+  }
+
+  async function restoreChatHistory(nextSession: ProjectSession): Promise<void> {
+    try {
+      const restored = await gateway.loadChatHistory({
+        rootPath: nextSession.rootPath,
+        projectId: nextSession.project.id,
+      });
+      if (restored.length > 0) {
+        messages = trimChatHistory(restored);
+        return;
+      }
+      const greeting = createConversationGreeting(nextSession.project.title);
+      messages = [greeting];
+      queueChatHistorySave(nextSession, messages);
+      await chatSaveChain;
+    } catch (error) {
+      messages = [createConversationGreeting(nextSession.project.title)];
+      notify(`AI会話履歴を復元できませんでした。${normalizeProjectError(error).message}`, "error");
+    }
+  }
+
+  function setMessages(nextMessages: ChatMessage[], persist = true): void {
+    messages = trimChatHistory(nextMessages);
+    if (persist && session) queueChatHistorySave(session, messages);
+  }
+
+  function queueChatHistorySave(
+    targetSession: ProjectSession,
+    nextMessages: ChatMessage[],
+  ): void {
+    const snapshot = trimChatHistory(nextMessages);
+    chatSaveChain = chatSaveChain
+      .catch(() => undefined)
+      .then(() =>
+        gateway.saveChatHistory({
+          rootPath: targetSession.rootPath,
+          projectId: targetSession.project.id,
+          messages: snapshot,
+        }),
+      )
+      .catch((error) => {
+        notify(`AI会話履歴を保存できませんでした。${normalizeProjectError(error).message}`, "error");
+      });
   }
 
   async function refreshThumbnails(nextSession: ProjectSession): Promise<void> {
@@ -546,6 +609,7 @@
 
   function clearAiTransientState(): void {
     pendingProposal = null;
+    pendingProposalMessageId = null;
     aiUndoHistory = [];
   }
 
@@ -740,6 +804,9 @@
                 {#if aiUndoHistory.length > 0}
                   <button class="undo-ai-button" type="button" onclick={undoAiChange}>↶ Undo AI</button>
                 {/if}
+                {#if session && messages.length > 1}
+                  <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={chatHistoryBusy || aiBusy}>会話をリセット</button>
+                {/if}
                 <button class="round-button" type="button" onclick={openAiSettings} aria-label="AI Provider設定">⚙</button>
               </div>
             </div>
@@ -751,10 +818,16 @@
                   {#if message.role === "assistant"}<div class="ai-avatar" aria-hidden="true">✦</div>{/if}
                   <div class="message-body">
                     <p>{message.content}</p>
-                    {#if message.commandLabel}<span class="command-chip">✓ {message.commandLabel}</span>{/if}
+                    {#if message.commandLabel}<span class="command-chip">{message.commandLabel}</span>{/if}
                   </div>
                 </article>
               {/each}
+              {#if aiInlineError}
+                <article class="message assistant-message ai-error-message">
+                  <div class="ai-avatar" aria-hidden="true">!</div>
+                  <div class="message-body"><p>{aiInlineError}</p><span class="command-chip">履歴には保存されません</span></div>
+                </article>
+              {/if}
               {#if aiBusy}
                 <article class="message assistant-message ai-thinking">
                   <div class="ai-avatar" aria-hidden="true">✦</div>
@@ -788,6 +861,7 @@
                   bind:value={draft}
                   onkeydown={handleComposerKeydown}
                   rows="2"
+                  maxlength={CHAT_MESSAGE_MAX_CHARS}
                   aria-label="AIへのメッセージ"
                   placeholder="作りたいものを話してください…"
                 ></textarea>
@@ -796,7 +870,7 @@
                     <i></i>{providerLabel}
                   </button>
                   <span>Enterで送信 · Shift+Enterで改行</span>
-                  <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim() || aiBusy} aria-label="送信">↑</button>
+                  <button class="send-button" type="button" onclick={sendMessage} disabled={!draft.trim() || aiBusy || chatHistoryBusy} aria-label="送信">↑</button>
                 </div>
               </div>
             </div>
