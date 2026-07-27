@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ProjectCommand } from "../domain/commands";
+  import { applyProjectCommand, type ProjectCommand } from "../domain/commands";
   import type {
     Choice,
     Project,
@@ -9,9 +9,18 @@
     VariableEffect,
     VariableValue,
   } from "../domain/types";
+  import {
+    normalizedDraftsEqual,
+    type DraftGuardReporter,
+    type DraftTransitionRequester,
+  } from "../editor/draft-guard";
 
   export let project: Project;
-  export let oncommand: (command: ProjectCommand) => void;
+  export let oncommand: (command: ProjectCommand) => boolean;
+  export let onguardchange: DraftGuardReporter = () => undefined;
+  export let onrequesttransition: DraftTransitionRequester = (proceed) => {
+    void proceed();
+  };
 
   const nodeLabels: Record<StoryNode["type"], string> = {
     narration: "ナレーション",
@@ -22,52 +31,97 @@
   };
 
   let selectedSceneId = "";
-  let loadedKey = "";
+  let loadedSceneId = "";
   let draft: Scene | null = null;
+  let baseline: Scene | null = null;
+  let isNew = false;
   let selectedNodeId = "";
   let newNodeType: StoryNode["type"] = "narration";
 
-  $: if (!project.story.scenes.some((scene) => scene.id === selectedSceneId)) {
+  $: if (
+    !isNew &&
+    !project.story.scenes.some((scene) => scene.id === selectedSceneId)
+  ) {
     selectedSceneId = project.story.scenes[0]?.id ?? "";
   }
   $: sourceScene = project.story.scenes.find((scene) => scene.id === selectedSceneId);
-  $: sourceKey = sourceScene ? `${sourceScene.id}:${project.updatedAt}` : "";
-  $: if (sourceScene && sourceKey !== loadedKey) {
-    loadedKey = sourceKey;
-    draft = structuredClone(sourceScene);
-    selectedNodeId = draft.nodes.some((node) => node.id === selectedNodeId)
-      ? selectedNodeId
-      : (draft.nodes[0]?.id ?? "");
+  $: if (!isNew && sourceScene && sourceScene.id !== loadedSceneId) {
+    loadScene(sourceScene);
   }
   $: selectedNode = draft?.nodes.find((node) => node.id === selectedNodeId);
   $: backgroundAssets = project.assets.filter((asset) => asset.type === "background");
   $: bgmAssets = project.assets.filter((asset) => asset.type === "bgm");
+  $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeScene);
+  $: draftCanApply = canApplyScene(draft);
+  $: onguardchange(
+    draft
+      ? {
+          id: `scene:${draft.id}`,
+          label: `シーン「${draft.title.trim() || "タイトル未設定"}」`,
+          dirty: draftDirty,
+          canApply: draftCanApply,
+          apply: saveScene,
+          discard: discardDraft,
+        }
+      : null,
+  );
 
   function addScene(): void {
-    const scene: Scene = {
-      id: makeId("scene"),
-      title: `シーン ${project.story.scenes.length + 1}`,
-      nodes: [],
-    };
-    oncommand({ type: "story.scene.upsert", payload: scene });
-    if (project.story.startSceneId === null) {
-      oncommand({ type: "story.start.set", payload: { sceneId: scene.id } });
-    }
-    selectedSceneId = scene.id;
-    selectedNodeId = "";
-    draft = structuredClone(scene);
-    loadedKey = `${scene.id}:${project.updatedAt}`;
-  }
-
-  function saveScene(): void {
-    if (!draft) return;
-    oncommand({
-      type: "story.scene.upsert",
-      payload: { ...structuredClone(draft), title: draft.title.trim() },
+    onrequesttransition(() => {
+      const scene: Scene = {
+        id: makeId("scene"),
+        title: `シーン ${project.story.scenes.length + 1}`,
+        nodes: [],
+      };
+      selectedSceneId = scene.id;
+      loadedSceneId = scene.id;
+      selectedNodeId = "";
+      baseline = null;
+      draft = scene;
+      isNew = true;
     });
   }
 
+  function selectScene(scene: Scene): void {
+    if (!isNew && scene.id === selectedSceneId) return;
+    onrequesttransition(() => loadScene(scene));
+  }
+
+  function loadScene(scene: Scene): void {
+    selectedSceneId = scene.id;
+    loadedSceneId = scene.id;
+    baseline = normalizeScene(scene);
+    draft = structuredClone(scene);
+    selectedNodeId = draft.nodes.some((node) => node.id === selectedNodeId)
+      ? selectedNodeId
+      : (draft.nodes[0]?.id ?? "");
+    isNew = false;
+  }
+
+  function saveScene(): boolean {
+    if (!draftCanApply || !draft) return false;
+    const normalized = normalizeScene(draft);
+    const shouldSetStart = isNew && project.story.startSceneId === null;
+    const applied = oncommand({
+      type: "story.scene.upsert",
+      payload: normalized,
+    });
+    if (!applied) return false;
+    baseline = structuredClone(normalized);
+    draft = structuredClone(normalized);
+    isNew = false;
+    loadedSceneId = normalized.id;
+    if (shouldSetStart) {
+      oncommand({ type: "story.start.set", payload: { sceneId: normalized.id } });
+    }
+    return true;
+  }
+
   function deleteScene(): void {
+    onrequesttransition(performDeleteScene);
+  }
+
+  function performDeleteScene(): void {
     if (!draft || !window.confirm(`「${draft.title}」を削除しますか？`)) return;
     oncommand({
       type: "entity.delete",
@@ -76,8 +130,15 @@
   }
 
   function setStartScene(): void {
-    if (!draft) return;
+    if (!draft || isNew) return;
     oncommand({ type: "story.start.set", payload: { sceneId: draft.id } });
+  }
+
+  function selectNode(nodeId: string): void {
+    if (nodeId === selectedNodeId) return;
+    onrequesttransition(() => {
+      selectedNodeId = nodeId;
+    });
   }
 
   function addNode(): void {
@@ -321,6 +382,41 @@
     return node.endingName || "エンディング";
   }
 
+  function discardDraft(): void {
+    if (baseline) {
+      draft = structuredClone(baseline);
+      selectedNodeId = draft.nodes.some((node) => node.id === selectedNodeId)
+        ? selectedNodeId
+        : (draft.nodes[0]?.id ?? "");
+      isNew = false;
+      return;
+    }
+    draft = null;
+    isNew = false;
+    selectedSceneId = project.story.scenes[0]?.id ?? "";
+    selectedNodeId = "";
+    loadedSceneId = "";
+  }
+
+  function normalizeScene(scene: Scene): Scene {
+    return {
+      ...structuredClone(scene),
+      title: scene.title.trim(),
+    };
+  }
+
+  function canApplyScene(scene: Scene | null): boolean {
+    if (!scene?.title.trim()) return false;
+    return applyProjectCommand(
+      project,
+      {
+        type: "story.scene.upsert",
+        payload: normalizeScene(scene),
+      },
+      project.updatedAt,
+    ).ok;
+  }
+
   function makeId(prefix: string): string {
     const id =
       typeof crypto !== "undefined" && crypto.randomUUID
@@ -337,7 +433,7 @@
       <button type="button" onclick={addScene}>＋</button>
     </div>
     {#each project.story.scenes as scene, index (scene.id)}
-      <button class:active={scene.id === selectedSceneId} type="button" onclick={() => (selectedSceneId = scene.id)}>
+      <button class:active={scene.id === selectedSceneId} type="button" onclick={() => selectScene(scene)}>
         <span class="scene-number">{String(index + 1).padStart(2, "0")}</span>
         <span><strong>{scene.title}</strong><small>{scene.nodes.length} nodes {project.story.startSceneId === scene.id ? "· START" : ""}</small></span>
       </button>
@@ -352,9 +448,9 @@
         <div class="scene-form-heading">
           <div><span>SCENE SETTINGS</span><h3>{draft.title}</h3></div>
           <div class="heading-actions">
-            {#if project.story.startSceneId !== draft.id}<button type="button" onclick={setStartScene}>開始地点にする</button>{/if}
+            {#if !isNew && project.story.startSceneId !== draft.id}<button type="button" onclick={setStartScene}>開始地点にする</button>{/if}
             <button class="danger" type="button" onclick={deleteScene}>削除</button>
-            <button class="save" type="button" onclick={saveScene} disabled={!draft.title.trim()}>変更を適用</button>
+            <button class="save" type="button" onclick={saveScene} disabled={!draftCanApply}>変更を適用</button>
           </div>
         </div>
         <div class="scene-fields">
@@ -383,7 +479,7 @@
             <button type="button" onclick={addNode}>＋</button>
           </div>
           {#each draft.nodes as node, index (node.id)}
-            <button class:active={node.id === selectedNodeId} type="button" onclick={() => (selectedNodeId = node.id)}>
+            <button class:active={node.id === selectedNodeId} type="button" onclick={() => selectNode(node.id)}>
               <span>{index + 1}</span>
               <span><strong>{nodeLabels[node.type]}</strong><small>{nodeSummary(node)}</small></span>
             </button>

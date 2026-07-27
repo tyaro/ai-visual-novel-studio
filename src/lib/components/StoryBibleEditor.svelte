@@ -14,11 +14,21 @@
     StudioStoryBible,
   } from "../bible/types";
   import type { Project } from "../domain/types";
+  import {
+    normalizedDraftsEqual,
+    type DraftGuardReporter,
+    type DraftTransitionRequester,
+    type EditorDraftGuard,
+  } from "../editor/draft-guard";
 
   export let project: Project;
   export let bible: StudioStoryBible;
   export let busy = false;
-  export let oncommand: (command: StoryBibleCommand) => void;
+  export let oncommand: (command: StoryBibleCommand) => boolean;
+  export let onguardchange: DraftGuardReporter = () => undefined;
+  export let onrequesttransition: DraftTransitionRequester = (proceed) => {
+    void proceed();
+  };
 
   const categoryLabels: Record<StoryBibleEntryCategory, string> = {
     world: "世界観",
@@ -34,14 +44,18 @@
   let query = "";
   let categoryFilter: StoryBibleEntryCategory | "all" = "all";
   let selectedEntryId = "";
-  let loadedEntryRevision = "";
+  let loadedEntryId = "";
   let entryDraft: StoryBibleEntry | null = null;
+  let entryBaseline: StoryBibleEntry | null = null;
+  let entryIsNew = false;
   let selectedCharacterId = "";
-  let loadedCharacterRevision = "";
+  let loadedCharacterId = "";
   let characterDraft: CharacterBibleNote | null = null;
+  let characterBaseline: CharacterBibleNote | null = null;
   let selectedSceneId = "";
-  let loadedSceneRevision = "";
+  let loadedSceneId = "";
   let sceneDraft: SceneBibleNote | null = null;
+  let sceneBaseline: SceneBibleNote | null = null;
 
   $: normalizedQuery = query.trim().toLocaleLowerCase("ja");
   $: filteredEntries = bible.entries.filter((entry) => {
@@ -55,18 +69,19 @@
       ...entry.tags,
     ].some((value) => value.toLocaleLowerCase("ja").includes(normalizedQuery));
   });
-  $: if (selectedEntryId && !bible.entries.some((entry) => entry.id === selectedEntryId)) {
+  $: if (
+    !entryIsNew &&
+    selectedEntryId &&
+    !bible.entries.some((entry) => entry.id === selectedEntryId)
+  ) {
     selectedEntryId = "";
-    loadedEntryRevision = "";
+    loadedEntryId = "";
     entryDraft = null;
+    entryBaseline = null;
   }
   $: selectedEntry = bible.entries.find((entry) => entry.id === selectedEntryId);
-  $: selectedEntryRevision = selectedEntry
-    ? `${selectedEntry.id}:${bible.updatedAt}`
-    : "";
-  $: if (selectedEntry && selectedEntryRevision !== loadedEntryRevision) {
-    loadedEntryRevision = selectedEntryRevision;
-    entryDraft = structuredClone(selectedEntry);
+  $: if (!entryIsNew && selectedEntry && selectedEntry.id !== loadedEntryId) {
+    loadEntry(selectedEntry);
   }
   $: availableParents = bible.entries.filter(
     (entry) =>
@@ -82,16 +97,10 @@
 
   $: if (!project.characters.some((character) => character.id === selectedCharacterId)) {
     selectedCharacterId = project.characters[0]?.id ?? "";
+    loadedCharacterId = "";
   }
-  $: selectedCharacterRevision = selectedCharacterId
-    ? `${selectedCharacterId}:${bible.updatedAt}`
-    : "";
-  $: if (selectedCharacterId && selectedCharacterRevision !== loadedCharacterRevision) {
-    loadedCharacterRevision = selectedCharacterRevision;
-    characterDraft = structuredClone(
-      bible.characterNotes.find((note) => note.characterId === selectedCharacterId) ??
-        emptyCharacterNote(selectedCharacterId),
-    );
+  $: if (selectedCharacterId && selectedCharacterId !== loadedCharacterId) {
+    loadCharacterNote(selectedCharacterId);
   }
   $: selectedCharacter = project.characters.find(
     (character) => character.id === selectedCharacterId,
@@ -99,98 +108,165 @@
 
   $: if (!project.story.scenes.some((scene) => scene.id === selectedSceneId)) {
     selectedSceneId = project.story.scenes[0]?.id ?? "";
+    loadedSceneId = "";
   }
-  $: selectedSceneRevision = selectedSceneId
-    ? `${selectedSceneId}:${bible.updatedAt}`
-    : "";
-  $: if (selectedSceneId && selectedSceneRevision !== loadedSceneRevision) {
-    loadedSceneRevision = selectedSceneRevision;
-    sceneDraft = structuredClone(
-      bible.sceneNotes.find((note) => note.sceneId === selectedSceneId) ??
-        emptySceneNote(selectedSceneId),
-    );
+  $: if (selectedSceneId && selectedSceneId !== loadedSceneId) {
+    loadSceneNote(selectedSceneId);
   }
   $: selectedScene = project.story.scenes.find((scene) => scene.id === selectedSceneId);
   $: locations = bible.entries.filter((entry) => entry.category === "location");
+  $: entryDirty = !normalizedDraftsEqual(
+    entryBaseline,
+    entryDraft,
+    normalizeEntry,
+  );
+  $: characterDirty = !normalizedDraftsEqual(
+    characterBaseline,
+    characterDraft,
+    normalizeCharacterNote,
+  );
+  $: sceneDirty = !normalizedDraftsEqual(
+    sceneBaseline,
+    sceneDraft,
+    normalizeSceneNote,
+  );
+  $: activeGuard = createActiveGuard(
+    tab,
+    entryDraft,
+    entryDirty,
+    characterDraft,
+    characterDirty,
+    sceneDraft,
+    sceneDirty,
+    project,
+  );
+  $: onguardchange(activeGuard);
 
-  function selectEntry(entry: StoryBibleEntry): void {
-    selectedEntryId = entry.id;
-    loadedEntryRevision = `${entry.id}:${bible.updatedAt}`;
-    entryDraft = structuredClone(entry);
-  }
-
-  function addEntry(): void {
-    const entry: StoryBibleEntry = {
-      id: makeId("bible"),
-      category: "world",
-      name: "新しい設定",
-      summary: "",
-      details: "",
-      tags: [],
-    };
-    oncommand({ type: "entry.upsert", payload: entry });
-    selectEntry(entry);
-  }
-
-  function saveEntry(): void {
-    if (!entryDraft?.name.trim()) return;
-    oncommand({
-      type: "entry.upsert",
-      payload: {
-        ...structuredClone(entryDraft),
-        name: entryDraft.name.trim(),
-        summary: entryDraft.summary.trim(),
-        details: entryDraft.details.trim(),
-        tags: normalizeTags(entryDraft.tags),
-        ...(entryDraft.category === "location" && entryDraft.parentEntryId
-          ? { parentEntryId: entryDraft.parentEntryId }
-          : { parentEntryId: undefined }),
-      },
+  function changeTab(
+    nextTab: "entries" | "characters" | "scenes",
+  ): void {
+    if (nextTab === tab) return;
+    onrequesttransition(() => {
+      tab = nextTab;
     });
   }
 
+  function selectEntry(entry: StoryBibleEntry): void {
+    if (!entryIsNew && entry.id === selectedEntryId) return;
+    onrequesttransition(() => loadEntry(entry));
+  }
+
+  function loadEntry(entry: StoryBibleEntry): void {
+    selectedEntryId = entry.id;
+    loadedEntryId = entry.id;
+    entryBaseline = normalizeEntry(entry);
+    entryDraft = structuredClone(entry);
+    entryIsNew = false;
+  }
+
+  function addEntry(): void {
+    onrequesttransition(() => {
+      const entry: StoryBibleEntry = {
+        id: makeId("bible"),
+        category: "world",
+        name: "新しい設定",
+        summary: "",
+        details: "",
+        tags: [],
+      };
+      selectedEntryId = entry.id;
+      loadedEntryId = entry.id;
+      entryBaseline = null;
+      entryDraft = entry;
+      entryIsNew = true;
+    });
+  }
+
+  function saveEntry(): boolean {
+    if (!entryDraft?.name.trim()) return false;
+    const normalized = normalizeEntry(entryDraft);
+    const applied = oncommand({
+      type: "entry.upsert",
+      payload: normalized,
+    });
+    if (!applied) return false;
+    entryBaseline = structuredClone(normalized);
+    entryDraft = structuredClone(normalized);
+    entryIsNew = false;
+    loadedEntryId = normalized.id;
+    return true;
+  }
+
   function deleteEntry(): void {
+    onrequesttransition(performDeleteEntry);
+  }
+
+  function performDeleteEntry(): void {
     if (!entryDraft || !window.confirm(`設定資料「${entryDraft.name}」を削除しますか？`)) return;
     oncommand({ type: "entry.delete", payload: { entryId: entryDraft.id } });
   }
 
-  function saveCharacterNote(): void {
-    if (!characterDraft) return;
-    const note = {
-      ...structuredClone(characterDraft),
-      background: characterDraft.background.trim(),
-      goal: characterDraft.goal.trim(),
-      secret: characterDraft.secret.trim(),
-      speechStyle: characterDraft.speechStyle.trim(),
-      arc: characterDraft.arc.trim(),
-      relationshipNotes: characterDraft.relationshipNotes.trim(),
-      tags: normalizeTags(characterDraft.tags),
-    };
-    oncommand(
+  function selectCharacterNote(characterId: string): void {
+    if (characterId === selectedCharacterId) return;
+    onrequesttransition(() => loadCharacterNote(characterId));
+  }
+
+  function loadCharacterNote(characterId: string): void {
+    const note = normalizeCharacterNote(
+      bible.characterNotes.find(
+        (candidate) => candidate.characterId === characterId,
+      ) ?? emptyCharacterNote(characterId),
+    );
+    selectedCharacterId = characterId;
+    loadedCharacterId = characterId;
+    characterBaseline = structuredClone(note);
+    characterDraft = structuredClone(note);
+  }
+
+  function saveCharacterNote(): boolean {
+    if (!characterDraft) return false;
+    const note = normalizeCharacterNote(characterDraft);
+    const applied = oncommand(
       isCharacterBibleNoteEmpty(note)
         ? { type: "character-note.delete", payload: { characterId: note.characterId } }
         : { type: "character-note.upsert", payload: note },
     );
+    if (!applied) return false;
+    characterBaseline = structuredClone(note);
+    characterDraft = structuredClone(note);
+    loadedCharacterId = note.characterId;
+    return true;
   }
 
-  function saveSceneNote(): void {
-    if (!sceneDraft) return;
-    const note = {
-      ...structuredClone(sceneDraft),
-      timeOfDay: sceneDraft.timeOfDay.trim(),
-      purpose: sceneDraft.purpose.trim(),
-      foreshadowing: sceneDraft.foreshadowing.trim(),
-      notes: sceneDraft.notes.trim(),
-      characterIds: [...new Set(sceneDraft.characterIds)],
-      ...(sceneDraft.locationEntryId
-        ? { locationEntryId: sceneDraft.locationEntryId }
-        : { locationEntryId: undefined }),
-    };
-    oncommand(
+  function selectSceneNote(sceneId: string): void {
+    if (sceneId === selectedSceneId) return;
+    onrequesttransition(() => loadSceneNote(sceneId));
+  }
+
+  function loadSceneNote(sceneId: string): void {
+    const note = normalizeSceneNote(
+      bible.sceneNotes.find((candidate) => candidate.sceneId === sceneId) ??
+        emptySceneNote(sceneId),
+    );
+    selectedSceneId = sceneId;
+    loadedSceneId = sceneId;
+    sceneBaseline = structuredClone(note);
+    sceneDraft = structuredClone(note);
+  }
+
+  function saveSceneNote(): boolean {
+    if (!sceneDraft) return false;
+    const note = normalizeSceneNote(sceneDraft);
+    const applied = oncommand(
       isSceneBibleNoteEmpty(note)
         ? { type: "scene-note.delete", payload: { sceneId: note.sceneId } }
         : { type: "scene-note.upsert", payload: note },
     );
+    if (!applied) return false;
+    sceneBaseline = structuredClone(note);
+    sceneDraft = structuredClone(note);
+    loadedSceneId = note.sceneId;
+    return true;
   }
 
   function toggleSceneCharacter(characterId: string, checked: boolean): void {
@@ -209,6 +285,121 @@
 
   function updateCharacterTags(value: string): void {
     if (characterDraft) characterDraft = { ...characterDraft, tags: splitTags(value) };
+  }
+
+  function createActiveGuard(
+    activeTab: typeof tab,
+    currentEntry: StoryBibleEntry | null,
+    currentEntryDirty: boolean,
+    currentCharacter: CharacterBibleNote | null,
+    currentCharacterDirty: boolean,
+    currentScene: SceneBibleNote | null,
+    currentSceneDirty: boolean,
+    currentProject: Project,
+  ): EditorDraftGuard | null {
+    if (activeTab === "entries" && currentEntry) {
+      return {
+        id: `bible-entry:${currentEntry.id}`,
+        label: `設定資料「${currentEntry.name.trim() || "名前未設定"}」`,
+        dirty: currentEntryDirty,
+        canApply: Boolean(currentEntry.name.trim()),
+        apply: saveEntry,
+        discard: discardEntryDraft,
+      };
+    }
+    if (activeTab === "characters" && currentCharacter) {
+      const characterName =
+        currentProject.characters.find(
+          (character) => character.id === currentCharacter.characterId,
+        )?.name ?? currentCharacter.characterId;
+      return {
+        id: `bible-character:${currentCharacter.characterId}`,
+        label: `人物補足「${characterName}」`,
+        dirty: currentCharacterDirty,
+        canApply: true,
+        apply: saveCharacterNote,
+        discard: discardCharacterDraft,
+      };
+    }
+    if (activeTab === "scenes" && currentScene) {
+      const sceneTitle =
+        currentProject.story.scenes.find(
+          (scene) => scene.id === currentScene.sceneId,
+        )?.title ?? currentScene.sceneId;
+      return {
+        id: `bible-scene:${currentScene.sceneId}`,
+        label: `シーン補足「${sceneTitle}」`,
+        dirty: currentSceneDirty,
+        canApply: true,
+        apply: saveSceneNote,
+        discard: discardSceneDraft,
+      };
+    }
+    return null;
+  }
+
+  function discardEntryDraft(): void {
+    if (entryBaseline) {
+      entryDraft = structuredClone(entryBaseline);
+      entryIsNew = false;
+      return;
+    }
+    entryDraft = null;
+    entryIsNew = false;
+    selectedEntryId = "";
+    loadedEntryId = "";
+  }
+
+  function discardCharacterDraft(): void {
+    characterDraft = characterBaseline
+      ? structuredClone(characterBaseline)
+      : null;
+  }
+
+  function discardSceneDraft(): void {
+    sceneDraft = sceneBaseline ? structuredClone(sceneBaseline) : null;
+  }
+
+  function normalizeEntry(entry: StoryBibleEntry): StoryBibleEntry {
+    return {
+      ...structuredClone(entry),
+      name: entry.name.trim(),
+      summary: entry.summary.trim(),
+      details: entry.details.trim(),
+      tags: normalizeTags(entry.tags),
+      ...(entry.category === "location" && entry.parentEntryId
+        ? { parentEntryId: entry.parentEntryId }
+        : { parentEntryId: undefined }),
+    };
+  }
+
+  function normalizeCharacterNote(
+    note: CharacterBibleNote,
+  ): CharacterBibleNote {
+    return {
+      ...structuredClone(note),
+      background: note.background.trim(),
+      goal: note.goal.trim(),
+      secret: note.secret.trim(),
+      speechStyle: note.speechStyle.trim(),
+      arc: note.arc.trim(),
+      relationshipNotes: note.relationshipNotes.trim(),
+      tags: normalizeTags(note.tags),
+    };
+  }
+
+  function normalizeSceneNote(note: SceneBibleNote): SceneBibleNote {
+    return {
+      ...structuredClone(note),
+      timeOfDay: note.timeOfDay.trim(),
+      purpose: note.purpose.trim(),
+      foreshadowing: note.foreshadowing.trim(),
+      notes: note.notes.trim(),
+      characterIds: [...new Set(note.characterIds)],
+      ...(note.locationEntryId
+        ? { locationEntryId: note.locationEntryId }
+        : { locationEntryId: undefined }),
+    };
   }
 
   function splitTags(value: string): string[] {
@@ -271,13 +462,13 @@
       <strong>設定資料庫</strong>
     </div>
     <nav aria-label="設定資料の種類">
-      <button class:active={tab === "entries"} type="button" onclick={() => (tab = "entries")}>
+      <button class:active={tab === "entries"} type="button" onclick={() => changeTab("entries")}>
         世界・場所 <small>{bible.entries.length}</small>
       </button>
-      <button class:active={tab === "characters"} type="button" onclick={() => (tab = "characters")}>
+      <button class:active={tab === "characters"} type="button" onclick={() => changeTab("characters")}>
         人物補足 <small>{bible.characterNotes.length}</small>
       </button>
-      <button class:active={tab === "scenes"} type="button" onclick={() => (tab = "scenes")}>
+      <button class:active={tab === "scenes"} type="button" onclick={() => changeTab("scenes")}>
         シーン補足 <small>{bible.sceneNotes.length}</small>
       </button>
     </nav>
@@ -385,7 +576,7 @@
           <button
             class:active={character.id === selectedCharacterId}
             type="button"
-            onclick={() => (selectedCharacterId = character.id)}
+            onclick={() => selectCharacterNote(character.id)}
           >
             <span>{character.name.slice(0, 1)}</span>
             <strong>{character.name}</strong>
@@ -431,7 +622,7 @@
           <button
             class:active={scene.id === selectedSceneId}
             type="button"
-            onclick={() => (selectedSceneId = scene.id)}
+            onclick={() => selectSceneNote(scene.id)}
           >
             <span>◇</span>
             <strong>{scene.title}</strong>

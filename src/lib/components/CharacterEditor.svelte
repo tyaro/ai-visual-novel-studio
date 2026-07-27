@@ -1,9 +1,18 @@
 <script lang="ts">
   import type { ProjectCommand } from "../domain/commands";
   import type { Character, Project } from "../domain/types";
+  import {
+    normalizedDraftsEqual,
+    type DraftGuardReporter,
+    type DraftTransitionRequester,
+  } from "../editor/draft-guard";
 
   export let project: Project;
-  export let oncommand: (command: ProjectCommand) => void;
+  export let oncommand: (command: ProjectCommand) => boolean;
+  export let onguardchange: DraftGuardReporter = () => undefined;
+  export let onrequesttransition: DraftTransitionRequester = (proceed) => {
+    void proceed();
+  };
 
   const roles: Array<{ value: Character["role"]; label: string }> = [
     { value: "protagonist", label: "主人公" },
@@ -16,50 +25,111 @@
   let selectedId = "";
   let loadedId = "";
   let draft: Character | null = null;
+  let baseline: Character | null = null;
+  let isNew = false;
 
-  $: if (!project.characters.some((character) => character.id === selectedId)) {
+  $: if (
+    !isNew &&
+    !project.characters.some((character) => character.id === selectedId)
+  ) {
     selectedId = project.characters[0]?.id ?? "";
   }
   $: selected = project.characters.find((character) => character.id === selectedId);
-  $: if (selected && selected.id !== loadedId) {
-    loadedId = selected.id;
-    draft = structuredClone(selected);
+  $: if (!isNew && selected && selected.id !== loadedId) {
+    loadCharacter(selected);
   }
+  $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeCharacter);
+  $: draftCanApply = Boolean(draft?.name.trim());
+  $: onguardchange(
+    draft
+      ? {
+          id: `character:${draft.id}`,
+          label: `キャラクター「${draft.name.trim() || "名前未設定"}」`,
+          dirty: draftDirty,
+          canApply: draftCanApply,
+          apply: saveCharacter,
+          discard: discardDraft,
+        }
+      : null,
+  );
 
   function addCharacter(): void {
-    const character: Character = {
-      id: makeId("character"),
-      name: "新しいキャラクター",
-      role: "supporting",
-      summary: "",
-      traits: [],
-      portraits: [],
-    };
-    oncommand({ type: "character.upsert", payload: character });
-    selectedId = character.id;
-    loadedId = character.id;
-    draft = structuredClone(character);
-  }
-
-  function saveCharacter(): void {
-    if (!draft) return;
-    oncommand({
-      type: "character.upsert",
-      payload: {
-        ...structuredClone(draft),
-        name: draft.name.trim(),
-        summary: draft.summary.trim(),
-        traits: draft.traits.map((trait) => trait.trim()).filter(Boolean),
-      },
+    onrequesttransition(() => {
+      const character: Character = {
+        id: makeId("character"),
+        name: "新しいキャラクター",
+        role: "supporting",
+        summary: "",
+        traits: [],
+        portraits: [],
+      };
+      selectedId = character.id;
+      loadedId = character.id;
+      baseline = null;
+      draft = character;
+      isNew = true;
     });
   }
 
+  function selectCharacter(character: Character): void {
+    if (!isNew && character.id === selectedId) return;
+    onrequesttransition(() => loadCharacter(character));
+  }
+
+  function loadCharacter(character: Character): void {
+    selectedId = character.id;
+    loadedId = character.id;
+    baseline = normalizeCharacter(character);
+    draft = structuredClone(character);
+    isNew = false;
+  }
+
+  function saveCharacter(): boolean {
+    if (!draft?.name.trim()) return false;
+    const normalized = normalizeCharacter(draft);
+    const applied = oncommand({
+      type: "character.upsert",
+      payload: normalized,
+    });
+    if (!applied) return false;
+    baseline = structuredClone(normalized);
+    draft = structuredClone(normalized);
+    isNew = false;
+    loadedId = normalized.id;
+    return true;
+  }
+
   function deleteCharacter(): void {
+    onrequesttransition(performDeleteCharacter);
+  }
+
+  function performDeleteCharacter(): void {
     if (!draft || !window.confirm(`「${draft.name}」を削除しますか？`)) return;
     oncommand({
       type: "entity.delete",
       payload: { entityType: "character", id: draft.id },
     });
+  }
+
+  function discardDraft(): void {
+    if (baseline) {
+      draft = structuredClone(baseline);
+      isNew = false;
+      return;
+    }
+    draft = null;
+    isNew = false;
+    selectedId = project.characters[0]?.id ?? "";
+    loadedId = "";
+  }
+
+  function normalizeCharacter(character: Character): Character {
+    return {
+      ...structuredClone(character),
+      name: character.name.trim(),
+      summary: character.summary.trim(),
+      traits: character.traits.map((trait) => trait.trim()).filter(Boolean),
+    };
   }
 
   function setTraits(value: string): void {
@@ -87,7 +157,7 @@
         class:active={character.id === selectedId}
         class="entity-item"
         type="button"
-        onclick={() => (selectedId = character.id)}
+        onclick={() => selectCharacter(character)}
       >
         <span class="avatar">{character.name.slice(0, 1)}</span>
         <span><strong>{character.name}</strong><small>{roles.find((role) => role.value === character.role)?.label}</small></span>

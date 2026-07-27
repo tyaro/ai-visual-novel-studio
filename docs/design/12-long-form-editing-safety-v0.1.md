@@ -148,11 +148,28 @@ Redo:
 
 各Editorは正本から読み込んだ`baseline`と現在の`draft`を保持し、正規化後の差分でdirtyを判定する。
 
+```ts
+interface EditorDraftGuard {
+  id: string;
+  label: string;
+  dirty: boolean;
+  canApply: boolean;
+  apply(): boolean;
+  discard(): void;
+}
+```
+
+- 表示中Editorだけが親へGuardを登録する。
+- Editor内遷移とStudio全体遷移は同じGuardと確認UIを使用する。
+- `apply()`はCommandの検証・適用が成功した場合だけ`true`を返す。
+- 明示保存は下書きを正本へ暗黙適用せず、下書きも破棄しない。
+
 ### 5.2 保護する遷移
 
 - Entity選択の変更
 - SceneまたはNode選択の変更
 - 制作モードの変更
+- Studio Undo / Redo
 - Projectの新規作成・読込
 - 自動保存からの復旧
 - Build開始
@@ -175,6 +192,20 @@ Redo:
 - Applyで初めてupsert Commandを実行する。
 - Discardでは正本を変更しない。
 - IDは下書き作成時に生成し、Applyまで同じIDを維持する。
+
+### 5.5 終了保護
+
+- ブラウザー再読込・タブ終了では`beforeunload`を使い、dirtyな下書きがある場合だけ標準確認を表示する。
+- Tauri終了要求では終了を一度停止し、共通確認UIのApply / Discard / Stayを使用する。
+- ApplyまたはDiscard後に再度終了し、Stayではウィンドウを維持する。
+
+### 5.6 M11A-2受け入れ条件
+
+- Character、Variable、Scene、Node、Story Bibleの未適用変更を検出できる。
+- 新規Character、Variable、Scene、Story Bible EntryはApply前に正本へ追加されない。
+- Entity、Node、Story Bible内タブ、制作モードの切替で共通確認UIが表示される。
+- Project新規作成・読込、復旧、Build、Undo / Redo、再読込、Tauri終了で下書きを警告なしに失わない。
+- 入力が不正な場合はApplyを選択できない。
 
 ## 6. 立ち絵・Voice・Asset管理
 
@@ -298,6 +329,8 @@ Projectへ保存しない項目:
 - 保存連携と単体テスト
 
 ### M11A-2 下書き保護
+
+実装済み。
 
 - dirty契約
 - 共通確認UI

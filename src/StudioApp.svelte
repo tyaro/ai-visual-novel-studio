@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import AiFallbackCard from "./lib/components/AiFallbackCard.svelte";
   import AiProposalCard from "./lib/components/AiProposalCard.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
+  import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
   import ProjectInspector from "./lib/components/ProjectInspector.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
@@ -50,6 +52,11 @@
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
+  import {
+    runDraftTransition,
+    type DraftTransition,
+    type EditorDraftGuard,
+  } from "./lib/editor/draft-guard";
   import {
     createStudioEditHistory,
     createStudioSnapshot,
@@ -127,6 +134,13 @@
   let inspectionRevision = 0;
   let editorRevision = 0;
   let editorMode: "chat" | "bible" | "characters" | "story" | "variables" = "chat";
+  let activeDraftGuard: EditorDraftGuard | null = null;
+  let pendingDraftTransition: {
+    guard: EditorDraftGuard;
+    proceed: DraftTransition;
+  } | null = null;
+  let draftTransitionBusy = false;
+  let allowWindowClose = false;
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
   let messages: ChatMessage[] = [createConversationGreeting()];
@@ -170,11 +184,41 @@
       : guidedWorkflowSession?.prompt.inputLabel ?? "固定ガイドへの回答";
 
   onMount(() => {
-    if (!aiGateway.native) return;
-    void refreshCredentialState();
+    if (aiGateway.native) void refreshCredentialState();
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!activeDraftGuard?.dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    let disposed = false;
+    let unlistenClose: (() => void) | undefined;
+    if (gateway.native) {
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          if (allowWindowClose || !activeDraftGuard?.dirty) return;
+          event.preventDefault();
+          requestDraftTransition(closeWindowAfterDraftResolution);
+        })
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlistenClose = unlisten;
+        });
+    }
+
+    return () => {
+      disposed = true;
+      unlistenClose?.();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
   });
 
   function openNewProjectModal(): void {
+    requestDraftTransition(showNewProjectModal);
+  }
+
+  function showNewProjectModal(): void {
     if (!confirmReplaceCurrentProject()) return;
     newProjectTitle = session ? "新しい物語" : project.title;
     newProjectParent = gateway.native ? "" : "browser://projects";
@@ -210,7 +254,11 @@
     }
   }
 
-  async function openExistingProject(): Promise<void> {
+  function openExistingProject(): void {
+    requestDraftTransition(openExistingProjectAfterDraft);
+  }
+
+  async function openExistingProjectAfterDraft(): Promise<void> {
     if (!confirmReplaceCurrentProject()) return;
     busyAction = "open";
     try {
@@ -252,6 +300,10 @@
   }
 
   function openBuildModal(): void {
+    requestDraftTransition(showBuildModal);
+  }
+
+  function showBuildModal(): void {
     if (!gateway.native) {
       notify("Windows向けBuildはデスクトップアプリで利用できます。", "error");
       return;
@@ -301,7 +353,11 @@
     }
   }
 
-  async function recoverAutosave(): Promise<void> {
+  function recoverAutosave(): void {
+    requestDraftTransition(recoverAutosaveAfterDraft);
+  }
+
+  async function recoverAutosaveAfterDraft(): Promise<void> {
     if (!session) return;
     busyAction = "recover";
     try {
@@ -704,22 +760,106 @@
     notify("現在のProjectを再検査しました。", "success");
   }
 
-  function handleProjectCommand(command: ProjectCommand): void {
+  function handleDraftGuardChange(guard: EditorDraftGuard | null): void {
+    activeDraftGuard = guard;
+  }
+
+  function requestDraftTransition(proceed: DraftTransition): void {
+    if (pendingDraftTransition || draftTransitionBusy) return;
+    runDraftTransition(
+      activeDraftGuard,
+      proceed,
+      (guard, guardedProceed) => {
+        pendingDraftTransition = {
+          guard,
+          proceed: guardedProceed,
+        };
+      },
+    );
+  }
+
+  function changeEditorMode(nextMode: typeof editorMode): void {
+    if (nextMode === editorMode) return;
+    requestDraftTransition(() => {
+      activeDraftGuard = null;
+      editorMode = nextMode;
+    });
+  }
+
+  async function applyAndContinueDraftTransition(): Promise<void> {
+    const pending = pendingDraftTransition;
+    if (!pending || draftTransitionBusy || !pending.guard.canApply) return;
+    draftTransitionBusy = true;
+    if (!pending.guard.apply()) {
+      draftTransitionBusy = false;
+      return;
+    }
+    await finishDraftTransition(pending);
+  }
+
+  async function discardAndContinueDraftTransition(): Promise<void> {
+    const pending = pendingDraftTransition;
+    if (!pending || draftTransitionBusy) return;
+    draftTransitionBusy = true;
+    pending.guard.discard();
+    await finishDraftTransition(pending);
+  }
+
+  function stayWithDraft(): void {
+    if (draftTransitionBusy) return;
+    pendingDraftTransition = null;
+  }
+
+  async function finishDraftTransition(
+    pending: NonNullable<typeof pendingDraftTransition>,
+  ): Promise<void> {
+    pendingDraftTransition = null;
+    activeDraftGuard = null;
+    try {
+      await pending.proceed();
+    } finally {
+      draftTransitionBusy = false;
+    }
+  }
+
+  async function closeWindowAfterDraftResolution(): Promise<void> {
+    try {
+      if (autosaveTimer) clearTimeout(autosaveTimer);
+      if (session) {
+        const saved = await gateway.saveProject({
+          rootPath: session.rootPath,
+          project: structuredClone(project),
+        });
+        session = saved;
+        project = saved.project;
+        isDirty = false;
+        autosaveState = "idle";
+        await storyBibleSaveChain;
+      }
+      allowWindowClose = true;
+      await getCurrentWindow().close();
+    } catch (error) {
+      allowWindowClose = false;
+      notify(normalizeProjectError(error).message, "error");
+    }
+  }
+
+  function handleProjectCommand(command: ProjectCommand): boolean {
     const result = applyProjectCommand(project, command);
     if (!result.ok) {
       notify(result.error.message, "error");
-      return;
+      return false;
     }
-    applyProjectTransition(commandLabel(command), result.project);
+    return applyProjectTransition(commandLabel(command), result.project);
   }
 
-  function handleStoryBibleCommand(command: StoryBibleCommand): void {
+  function handleStoryBibleCommand(command: StoryBibleCommand): boolean {
     const result = applyStoryBibleCommand(storyBible, command, project);
     if (!result.ok) {
       notify(result.error.message, "error");
-      return;
+      return false;
     }
-    recordAndApplyStudioEdit(
+    return recordAndApplyStudioEdit(
       storyBibleCommandLabel(command),
       project,
       result.bible,
@@ -760,6 +900,10 @@
   }
 
   function undoLastEdit(): void {
+    requestDraftTransition(performUndoLastEdit);
+  }
+
+  function performUndoLastEdit(): void {
     if (busyAction || buildBusy) return;
     const result = undoStudioEdit(editHistory);
     if (!result.applied) return;
@@ -769,6 +913,10 @@
   }
 
   function redoLastEdit(): void {
+    requestDraftTransition(performRedoLastEdit);
+  }
+
+  function performRedoLastEdit(): void {
     if (busyAction || buildBusy) return;
     const result = redoStudioEdit(editHistory);
     if (!result.applied) return;
@@ -844,6 +992,8 @@
 
   async function activateSession(nextSession: ProjectSession): Promise<void> {
     if (autosaveTimer) clearTimeout(autosaveTimer);
+    activeDraftGuard = null;
+    pendingDraftTransition = null;
     session = nextSession;
     project = nextSession.project;
     editHistory = createStudioEditHistory();
@@ -1258,11 +1408,11 @@
   <main class="workspace">
     <section class="panel creation-panel" aria-label="制作エディター">
       <nav class="studio-mode-tabs" aria-label="制作モード">
-        <button class:active={editorMode === "chat"} type="button" onclick={() => (editorMode = "chat")}><span>✦</span>制作アシスト</button>
-        <button class:active={editorMode === "bible"} type="button" onclick={() => (editorMode = "bible")}><span>▤</span>設定資料</button>
-        <button class:active={editorMode === "characters"} type="button" onclick={() => (editorMode = "characters")}><span>人</span>キャラクター</button>
-        <button class:active={editorMode === "story"} type="button" onclick={() => (editorMode = "story")}><span>◇</span>ストーリー</button>
-        <button class:active={editorMode === "variables"} type="button" onclick={() => (editorMode = "variables")}><span>⌘</span>変数</button>
+        <button class:active={editorMode === "chat"} type="button" onclick={() => changeEditorMode("chat")}><span>✦</span>制作アシスト</button>
+        <button class:active={editorMode === "bible"} type="button" onclick={() => changeEditorMode("bible")}><span>▤</span>設定資料</button>
+        <button class:active={editorMode === "characters"} type="button" onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
+        <button class:active={editorMode === "story"} type="button" onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
+        <button class:active={editorMode === "variables"} type="button" onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
       </nav>
 
       <div class="creation-content">
@@ -1419,19 +1569,36 @@
               bible={storyBible}
               busy={storyBibleBusy}
               oncommand={handleStoryBibleCommand}
+              onguardchange={handleDraftGuardChange}
+              onrequesttransition={requestDraftTransition}
             />
           {/key}
         {:else if editorMode === "characters"}
           {#key editorRevision}
-            <CharacterEditor {project} oncommand={handleProjectCommand} />
+            <CharacterEditor
+              {project}
+              oncommand={handleProjectCommand}
+              onguardchange={handleDraftGuardChange}
+              onrequesttransition={requestDraftTransition}
+            />
           {/key}
         {:else if editorMode === "story"}
           {#key editorRevision}
-            <StoryEditor {project} oncommand={handleProjectCommand} />
+            <StoryEditor
+              {project}
+              oncommand={handleProjectCommand}
+              onguardchange={handleDraftGuardChange}
+              onrequesttransition={requestDraftTransition}
+            />
           {/key}
         {:else}
           {#key editorRevision}
-            <VariableEditor {project} oncommand={handleProjectCommand} />
+            <VariableEditor
+              {project}
+              oncommand={handleProjectCommand}
+              onguardchange={handleDraftGuardChange}
+              onrequesttransition={requestDraftTransition}
+            />
           {/key}
         {/if}
       </div>
@@ -1522,6 +1689,16 @@
   onclose={() => (showBuild = false)}
   onchoose={chooseBuildOutput}
   onbuild={buildWindowsGame}
+/>
+
+<DraftGuardModal
+  visible={pendingDraftTransition !== null}
+  label={pendingDraftTransition?.guard.label ?? ""}
+  canApply={pendingDraftTransition?.guard.canApply ?? false}
+  busy={draftTransitionBusy}
+  onapply={() => void applyAndContinueDraftTransition()}
+  ondiscard={() => void discardAndContinueDraftTransition()}
+  onstay={stayWithDraft}
 />
 
 {#if notification}

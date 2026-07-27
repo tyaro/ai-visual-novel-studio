@@ -1,35 +1,81 @@
 <script lang="ts">
   import type { ProjectCommand } from "../domain/commands";
   import type { Project, VariableDefinition, VariableValue } from "../domain/types";
+  import {
+    normalizedDraftsEqual,
+    type DraftGuardReporter,
+    type DraftTransitionRequester,
+  } from "../editor/draft-guard";
 
   export let project: Project;
-  export let oncommand: (command: ProjectCommand) => void;
+  export let oncommand: (command: ProjectCommand) => boolean;
+  export let onguardchange: DraftGuardReporter = () => undefined;
+  export let onrequesttransition: DraftTransitionRequester = (proceed) => {
+    void proceed();
+  };
 
   let selectedId = "";
   let loadedId = "";
   let draft: VariableDefinition | null = null;
+  let baseline: VariableDefinition | null = null;
+  let isNew = false;
 
-  $: if (!project.variables.some((variable) => variable.id === selectedId)) {
+  $: if (
+    !isNew &&
+    !project.variables.some((variable) => variable.id === selectedId)
+  ) {
     selectedId = project.variables[0]?.id ?? "";
   }
   $: selected = project.variables.find((variable) => variable.id === selectedId);
-  $: if (selected && selected.id !== loadedId) {
-    loadedId = selected.id;
-    draft = structuredClone(selected);
+  $: if (!isNew && selected && selected.id !== loadedId) {
+    loadVariable(selected);
   }
+  $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeVariable);
+  $: draftCanApply = Boolean(
+    draft?.name.trim() &&
+      (draft.type !== "number" || Number.isFinite(draft.initialValue)),
+  );
+  $: onguardchange(
+    draft
+      ? {
+          id: `variable:${draft.id}`,
+          label: `変数「${draft.name.trim() || "名前未設定"}」`,
+          dirty: draftDirty,
+          canApply: draftCanApply,
+          apply: saveVariable,
+          discard: discardDraft,
+        }
+      : null,
+  );
 
   function addVariable(): void {
-    const variable: VariableDefinition = {
-      id: makeId("variable"),
-      name: "新しい変数",
-      type: "boolean",
-      initialValue: false,
-      description: "",
-    };
-    oncommand({ type: "variable.upsert", payload: variable });
+    onrequesttransition(() => {
+      const variable: VariableDefinition = {
+        id: makeId("variable"),
+        name: "新しい変数",
+        type: "boolean",
+        initialValue: false,
+        description: "",
+      };
+      selectedId = variable.id;
+      loadedId = variable.id;
+      baseline = null;
+      draft = variable;
+      isNew = true;
+    });
+  }
+
+  function selectVariable(variable: VariableDefinition): void {
+    if (!isNew && variable.id === selectedId) return;
+    onrequesttransition(() => loadVariable(variable));
+  }
+
+  function loadVariable(variable: VariableDefinition): void {
     selectedId = variable.id;
     loadedId = variable.id;
+    baseline = normalizeVariable(variable);
     draft = structuredClone(variable);
+    isNew = false;
   }
 
   function changeType(type: VariableDefinition["type"]): void {
@@ -46,24 +92,56 @@
     };
   }
 
-  function saveVariable(): void {
-    if (!draft) return;
-    oncommand({
+  function saveVariable(): boolean {
+    if (
+      !draft?.name.trim() ||
+      (draft.type === "number" && !Number.isFinite(draft.initialValue))
+    ) {
+      return false;
+    }
+    const normalized = normalizeVariable(draft);
+    const applied = oncommand({
       type: "variable.upsert",
-      payload: {
-        ...structuredClone(draft),
-        name: draft.name.trim(),
-        description: draft.description.trim(),
-      },
+      payload: normalized,
     });
+    if (!applied) return false;
+    baseline = structuredClone(normalized);
+    draft = structuredClone(normalized);
+    isNew = false;
+    loadedId = normalized.id;
+    return true;
   }
 
   function deleteVariable(): void {
+    onrequesttransition(performDeleteVariable);
+  }
+
+  function performDeleteVariable(): void {
     if (!draft || !window.confirm(`変数「${draft.name}」を削除しますか？`)) return;
     oncommand({
       type: "entity.delete",
       payload: { entityType: "variable", id: draft.id },
     });
+  }
+
+  function discardDraft(): void {
+    if (baseline) {
+      draft = structuredClone(baseline);
+      isNew = false;
+      return;
+    }
+    draft = null;
+    isNew = false;
+    selectedId = project.variables[0]?.id ?? "";
+    loadedId = "";
+  }
+
+  function normalizeVariable(variable: VariableDefinition): VariableDefinition {
+    return {
+      ...structuredClone(variable),
+      name: variable.name.trim(),
+      description: variable.description.trim(),
+    };
   }
 
   function makeId(prefix: string): string {
@@ -84,7 +162,7 @@
   <div class="variable-grid">
     <aside>
       {#each project.variables as variable (variable.id)}
-        <button class:active={variable.id === selectedId} type="button" onclick={() => (selectedId = variable.id)}>
+        <button class:active={variable.id === selectedId} type="button" onclick={() => selectVariable(variable)}>
           <span class:type-number={variable.type === "number"} class:type-string={variable.type === "string"}>{variable.type.slice(0, 1).toUpperCase()}</span>
           <span><strong>{variable.name}</strong><small>{variable.id}</small></span>
         </button>
