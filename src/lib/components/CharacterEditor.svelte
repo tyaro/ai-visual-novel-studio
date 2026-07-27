@@ -9,6 +9,7 @@
 
   export let project: Project;
   export let oncommand: (command: ProjectCommand) => boolean;
+  export let focusCharacterId = "";
   export let onguardchange: DraftGuardReporter = () => undefined;
   export let onrequesttransition: DraftTransitionRequester = (proceed) => {
     void proceed();
@@ -22,7 +23,7 @@
     { value: "narrator", label: "語り手" },
   ];
 
-  let selectedId = "";
+  let selectedId = focusCharacterId;
   let loadedId = "";
   let draft: Character | null = null;
   let baseline: Character | null = null;

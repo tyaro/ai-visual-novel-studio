@@ -9,6 +9,7 @@
   import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
   import ProjectInspector from "./lib/components/ProjectInspector.svelte";
+  import ProjectSearchModal from "./lib/components/ProjectSearchModal.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
@@ -49,7 +50,12 @@
     StudioStoryBible,
   } from "./lib/bible/types";
   import { findAssetReferences } from "./lib/domain/asset-references";
-  import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
+  import {
+    applyProjectCommand,
+    type DuplicateNodeCommand,
+    type DuplicateSceneCommand,
+    type ProjectCommand,
+  } from "./lib/domain/commands";
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
@@ -69,6 +75,7 @@
     type StudioEditHistory,
     type StudioSnapshot,
   } from "./lib/history/studio-history";
+  import { applySceneStudioDuplication } from "./lib/history/scene-duplication";
   import {
     GUIDED_WORKFLOWS,
     advanceGuidedWorkflow,
@@ -85,6 +92,10 @@
   } from "./lib/project/dialogs";
   import { createProjectGateway, normalizeProjectError } from "./lib/project/gateway";
   import type { BuildReceipt, ProjectSession } from "./lib/project/types";
+  import type {
+    ProjectSearchResult,
+    ProjectSearchTarget,
+  } from "./lib/search/project-search";
 
   const gateway = createProjectGateway();
   const aiGateway = createAiGateway();
@@ -135,6 +146,8 @@
   let inspectionRevision = 0;
   let editorRevision = 0;
   let editorMode: "chat" | "bible" | "characters" | "story" | "variables" = "chat";
+  let editorFocus: ProjectSearchTarget | null = null;
+  let projectSearchVisible = false;
   let activeDraftGuard: EditorDraftGuard | null = null;
   let pendingDraftTransition: {
     guard: EditorDraftGuard;
@@ -784,7 +797,23 @@
     if (nextMode === editorMode) return;
     requestDraftTransition(() => {
       activeDraftGuard = null;
+      editorFocus = null;
       editorMode = nextMode;
+    });
+  }
+
+  function openProjectSearch(): void {
+    if (pendingDraftTransition || draftTransitionBusy) return;
+    projectSearchVisible = true;
+  }
+
+  function selectProjectSearchResult(result: ProjectSearchResult): void {
+    projectSearchVisible = false;
+    requestDraftTransition(() => {
+      activeDraftGuard = null;
+      editorFocus = result.target;
+      editorMode = result.target.mode;
+      editorRevision += 1;
     });
   }
 
@@ -867,6 +896,68 @@
       result.bible,
       true,
     );
+  }
+
+  function handleDuplicateScene(
+    command: DuplicateSceneCommand,
+    copySceneNote: boolean,
+  ): boolean {
+    const sourceTitle =
+      project.story.scenes.find(
+        (scene) => scene.id === command.payload.sourceSceneId,
+      )?.title ?? command.payload.sourceSceneId;
+    const result = applySceneStudioDuplication(
+      project,
+      storyBible,
+      command,
+      copySceneNote,
+    );
+    if (!result.ok) {
+      notify(result.error.message, "error");
+      return false;
+    }
+
+    const applied = recordAndApplyStudioEdit(
+      `シーン「${sourceTitle}」を複製`,
+      result.project,
+      result.bible,
+    );
+    if (!applied) return false;
+    activeDraftGuard = null;
+    editorFocus = {
+      mode: "story",
+      sceneId: command.payload.duplicateSceneId,
+    };
+    editorRevision += 1;
+    notify(
+      result.copiedSceneNote
+        ? `シーン「${sourceTitle}」とシーン補足を複製しました。`
+        : `シーン「${sourceTitle}」を複製しました。`,
+      "success",
+    );
+    return true;
+  }
+
+  function handleDuplicateNode(command: DuplicateNodeCommand): boolean {
+    const result = applyProjectCommand(project, command);
+    if (!result.ok) {
+      notify(result.error.message, "error");
+      return false;
+    }
+    const applied = applyProjectTransition(
+      `Node「${command.payload.sourceNodeId}」を複製`,
+      result.project,
+    );
+    if (!applied) return false;
+    activeDraftGuard = null;
+    editorFocus = {
+      mode: "story",
+      sceneId: command.payload.sceneId,
+      nodeId: command.payload.duplicateNodeId,
+    };
+    editorRevision += 1;
+    notify("Nodeを複製しました。", "success");
+    return true;
   }
 
   function applyProjectTransition(
@@ -996,6 +1087,8 @@
     if (autosaveTimer) clearTimeout(autosaveTimer);
     activeDraftGuard = null;
     pendingDraftTransition = null;
+    editorFocus = null;
+    projectSearchVisible = false;
     assetNameDrafts = {};
     session = nextSession;
     project = nextSession.project;
@@ -1144,6 +1237,11 @@
   function handleGlobalKeydown(event: KeyboardEvent): void {
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
+    if (key === "k") {
+      event.preventDefault();
+      openProjectSearch();
+      return;
+    }
     if (key === "s") {
       event.preventDefault();
       void saveCurrentProject();
@@ -1423,6 +1521,12 @@
 
     <div class="project-actions">
       <span class:dirty={isDirty} class:error={autosaveState === "error"} class="save-state"><i></i> {saveStateLabel}</span>
+      <button
+        class="project-search-button"
+        type="button"
+        onclick={openProjectSearch}
+        title="プロジェクト横断検索 (Ctrl+K)"
+      ><span aria-hidden="true">⌕</span> 検索 <kbd>Ctrl K</kbd></button>
       <div class="history-actions" aria-label="編集履歴">
         <button
           type="button"
@@ -1629,6 +1733,12 @@
               {project}
               bible={storyBible}
               busy={storyBibleBusy}
+              focusTab={editorFocus?.mode === "bible"
+                ? editorFocus.tab
+                : "entries"}
+              focusEntityId={editorFocus?.mode === "bible"
+                ? editorFocus.entityId
+                : ""}
               oncommand={handleStoryBibleCommand}
               onguardchange={handleDraftGuardChange}
               onrequesttransition={requestDraftTransition}
@@ -1638,6 +1748,9 @@
           {#key editorRevision}
             <CharacterEditor
               {project}
+              focusCharacterId={editorFocus?.mode === "characters"
+                ? editorFocus.characterId
+                : ""}
               oncommand={handleProjectCommand}
               onguardchange={handleDraftGuardChange}
               onrequesttransition={requestDraftTransition}
@@ -1647,7 +1760,16 @@
           {#key editorRevision}
             <StoryEditor
               {project}
+              focusSceneId={editorFocus?.mode === "story"
+                ? editorFocus.sceneId
+                : ""}
+              focusNodeId={editorFocus?.mode === "story"
+                ? (editorFocus.nodeId ?? "")
+                : ""}
+              sceneNoteIds={storyBible.sceneNotes.map((note) => note.sceneId)}
               oncommand={handleProjectCommand}
+              onduplicatescene={handleDuplicateScene}
+              onduplicatenode={handleDuplicateNode}
               onguardchange={handleDraftGuardChange}
               onrequesttransition={requestDraftTransition}
             />
@@ -1656,6 +1778,9 @@
           {#key editorRevision}
             <VariableEditor
               {project}
+              focusVariableId={editorFocus?.mode === "variables"
+                ? editorFocus.variableId
+                : ""}
               oncommand={handleProjectCommand}
               onguardchange={handleDraftGuardChange}
               onrequesttransition={requestDraftTransition}
@@ -1799,6 +1924,14 @@
   onapply={() => void applyAndContinueDraftTransition()}
   ondiscard={() => void discardAndContinueDraftTransition()}
   onstay={stayWithDraft}
+/>
+
+<ProjectSearchModal
+  visible={projectSearchVisible}
+  {project}
+  bible={storyBible}
+  onclose={() => (projectSearchVisible = false)}
+  onselect={selectProjectSearchResult}
 />
 
 {#if notification}

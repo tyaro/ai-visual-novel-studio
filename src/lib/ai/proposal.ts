@@ -64,6 +64,10 @@ export function commandLabel(command: ProjectCommand): string {
       return `アセット「${command.payload.name}」を追加・更新`;
     case "story.scene.upsert":
       return `シーン「${command.payload.title}」を追加・更新`;
+    case "story.scene.duplicate":
+      return `シーン「${command.payload.sourceSceneId}」を複製`;
+    case "story.node.duplicate":
+      return `Node「${command.payload.sourceNodeId}」を複製`;
     case "story.start.set":
       return command.payload.sceneId
         ? `開始シーンを ${command.payload.sceneId} へ変更`

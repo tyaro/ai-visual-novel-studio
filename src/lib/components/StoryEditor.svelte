@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { applyProjectCommand, type ProjectCommand } from "../domain/commands";
+  import {
+    applyProjectCommand,
+    type DuplicateNodeCommand,
+    type DuplicateSceneCommand,
+    type ProjectCommand,
+  } from "../domain/commands";
   import type {
     Choice,
     Project,
@@ -17,6 +22,14 @@
 
   export let project: Project;
   export let oncommand: (command: ProjectCommand) => boolean;
+  export let onduplicatescene: (
+    command: DuplicateSceneCommand,
+    copySceneNote: boolean,
+  ) => boolean;
+  export let onduplicatenode: (command: DuplicateNodeCommand) => boolean;
+  export let sceneNoteIds: string[] = [];
+  export let focusSceneId = "";
+  export let focusNodeId = "";
   export let onguardchange: DraftGuardReporter = () => undefined;
   export let onrequesttransition: DraftTransitionRequester = (proceed) => {
     void proceed();
@@ -30,12 +43,12 @@
     end: "終了",
   };
 
-  let selectedSceneId = "";
+  let selectedSceneId = focusSceneId;
   let loadedSceneId = "";
   let draft: Scene | null = null;
   let baseline: Scene | null = null;
   let isNew = false;
-  let selectedNodeId = "";
+  let selectedNodeId = focusNodeId;
   let newNodeType: StoryNode["type"] = "narration";
 
   $: if (
@@ -135,6 +148,42 @@
     oncommand({ type: "story.start.set", payload: { sceneId: draft.id } });
   }
 
+  function duplicateScene(): void {
+    if (!draft || isNew) return;
+    const sourceSceneId = draft.id;
+    onrequesttransition(() => {
+      const source = draft?.id === sourceSceneId ? draft : null;
+      if (!source) return;
+      const duplicateSceneId = makeId("scene");
+      const command: DuplicateSceneCommand = {
+        type: "story.scene.duplicate",
+        payload: {
+          sourceSceneId,
+          duplicateSceneId,
+          nodeIds: source.nodes.map((node) => ({
+            sourceId: node.id,
+            duplicateId: makeId("node"),
+          })),
+          choiceIds: source.nodes.flatMap((node) =>
+            node.type === "choice"
+              ? node.choices.map((choice) => ({
+                  sourceNodeId: node.id,
+                  sourceId: choice.id,
+                  duplicateId: makeId("choice"),
+                }))
+              : [],
+          ),
+        },
+      };
+      const copySceneNote =
+        sceneNoteIds.includes(sourceSceneId) &&
+        window.confirm(
+          "このシーンの設定資料（シーン補足）も複製しますか？\nOK: 補足も複製 / キャンセル: シーンだけ複製",
+        );
+      onduplicatescene(command, copySceneNote);
+    });
+  }
+
   function selectNode(nodeId: string): void {
     if (nodeId === selectedNodeId) return;
     onrequesttransition(() => {
@@ -148,6 +197,35 @@
     if (!node) return;
     draft = { ...draft, nodes: [...draft.nodes, node] };
     selectedNodeId = node.id;
+  }
+
+  function duplicateNode(): void {
+    if (!draft || !selectedNode || isNew) return;
+    const sceneId = draft.id;
+    const sourceNodeId = selectedNode.id;
+    onrequesttransition(() => {
+      const source =
+        draft?.id === sceneId
+          ? draft.nodes.find((node) => node.id === sourceNodeId)
+          : undefined;
+      if (!source) return;
+      const command: DuplicateNodeCommand = {
+        type: "story.node.duplicate",
+        payload: {
+          sceneId,
+          sourceNodeId,
+          duplicateNodeId: makeId("node"),
+          choiceIds:
+            source.type === "choice"
+              ? source.choices.map((choice) => ({
+                  sourceId: choice.id,
+                  duplicateId: makeId("choice"),
+                }))
+              : [],
+        },
+      };
+      onduplicatenode(command);
+    });
   }
 
   function createNode(type: StoryNode["type"]): StoryNode | null {
@@ -482,6 +560,7 @@
           <div><span>SCENE SETTINGS</span><h3>{draft.title}</h3></div>
           <div class="heading-actions">
             {#if !isNew && project.story.startSceneId !== draft.id}<button type="button" onclick={setStartScene}>開始地点にする</button>{/if}
+            <button type="button" onclick={duplicateScene} disabled={isNew}>複製</button>
             <button class="danger" type="button" onclick={deleteScene}>削除</button>
             <button class="save" type="button" onclick={saveScene} disabled={!draftCanApply}>変更を適用</button>
           </div>
@@ -525,7 +604,7 @@
           {#if selectedNode}
             <div class="node-toolbar">
               <div><span>{nodeLabels[selectedNode.type].toUpperCase()} NODE</span><code>{selectedNode.id}</code></div>
-              <div><button type="button" onclick={() => moveNode(-1)}>↑</button><button type="button" onclick={() => moveNode(1)}>↓</button><button class="danger" type="button" onclick={deleteNode}>削除</button></div>
+              <div><button type="button" onclick={() => moveNode(-1)}>↑</button><button type="button" onclick={() => moveNode(1)}>↓</button><button type="button" onclick={duplicateNode} disabled={isNew}>複製</button><button class="danger" type="button" onclick={deleteNode}>削除</button></div>
             </div>
 
             {#if selectedNode.type === "narration"}

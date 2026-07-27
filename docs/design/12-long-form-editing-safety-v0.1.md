@@ -255,12 +255,19 @@ interface EditorDraftGuard {
 - 複製元Scene自身を指す遷移は複製先Sceneへ置き換える。
 - 外部Sceneへの遷移は維持する。
 - Story BibleのScene Noteは既定では複製せず、確認で選べるようにする。
+- `story.scene.duplicate` Commandは複製元ID、複製先Scene ID、Node ID対応表、親Node IDを含むChoice ID対応表を受け取る。ID生成結果をCommandへ含め、同じCommandの検証結果を決定的にする。
+- ID対応表の不足、余分なID、重複、既存IDとの衝突をCommand境界で拒否する。
+- 複製先は複製元の直後へ挿入し、タイトルは既存Scene名と衝突しない`<元タイトル> のコピー`、`<元タイトル> のコピー 2`の順で生成する。
+- Scene Noteも複製する場合はProjectとStory Bibleを一つのSnapshotとして確定し、Undo 1回で両方を戻す。
 
 ### Node複製
 
 - Node IDを新規生成する。
 - Choice NodeではChoice IDも新規生成する。
 - 遷移先、条件、効果、Asset参照は維持する。
+- `story.node.duplicate` CommandはScene ID、複製元Node ID、複製先Node ID、Choice ID対応表を受け取る。
+- 複製先Nodeは複製元の直後へ挿入する。
+- 複製前にSceneまたはNodeの未適用下書きがある場合は共通離脱確認を行い、Apply後の正本または既存の正本だけを複製する。
 
 ### 横断検索
 
@@ -272,7 +279,26 @@ interface EditorDraftGuard {
 - Variable名、説明
 - Story Bible名、本文、タグ
 
-検索結果は対象EditorとEntityを示し、選択すると対応位置を開く。未適用下書きがある場合は離脱確認を先に行う。
+検索文字列は前後空白と大文字小文字を正規化し、空白区切りの各語が対象内にすべて含まれる場合に一致とする。空文字では結果を表示せず、最大80件までをProject内の安定した順序で表示する。
+
+検索結果は対象Editor、Entity、Scene内Node、Story Bible内タブを示し、選択すると対応位置を開く。未適用下書きがある場合は離脱確認を先に行い、Stayでは現在位置を維持する。
+
+- Characterは名前、概要、特徴を一つの結果として検索する。
+- Scene名はScene結果、Dialogue、Narration、Choice本文はNode結果として検索する。
+- Variableは名前と説明を一つの結果として検索する。
+- Story Bible Entryは名前、概要、詳細、タグを検索する。
+- 人物補足とシーン補足は本文、タグ、関連するCharacter名またはScene名を検索し、対応タブを開く。
+- 検索は上部の検索ボタンまたは`Ctrl+K`で開き、結果には種別、所属、本文抜粋を表示する。
+
+### M11B-2受け入れ条件
+
+- Scene複製でScene、全Node、全ChoiceのIDが再生成され、自己遷移だけが複製先へ向き、外部参照とAsset・変数参照は維持される。
+- Node複製でNodeと配下ChoiceのIDだけが再生成され、遷移先、条件、効果、Asset参照は維持される。
+- 不完全または衝突するID対応表はProject Commandが拒否し、元Projectを変更しない。
+- Scene Noteを複製するか確認でき、複製する場合はProjectとStory Bibleが同じ履歴エントリーへ記録される。
+- 横断検索からCharacter、Scene、Node、Variable、Story BibleのEntry・人物補足・シーン補足を開ける。
+- 検索結果の選択と複製の前に共通下書き保護が働き、Stayでは現在の下書きと選択位置を維持する。
+- Scene・Node複製とScene Note複製をUndo / Redoできる。
 
 ## 8. Project Schema v2とJump Node
 
@@ -364,9 +390,13 @@ Projectへ保存しない項目:
 
 ### M11B-2 複製・検索
 
-- Scene / Node複製Command
-- ID再生成と参照維持
-- 横断検索UI
+実装済み。
+
+- [x] Scene / Node複製Command
+- [x] ID再生成と参照維持
+- [x] Scene Noteを含む原子的な複製
+- [x] 横断検索IndexとUI
+- [x] 下書き保護を経由するEditor・Entity移動
 
 ### M11C-1 Schema v2 / Jump
 
@@ -387,6 +417,8 @@ Projectへ保存しない項目:
 - Undo / Redoの順序、Redo破棄、100件上限、入力非破壊
 - Project削除とStory Bible reconcileの一括Undo
 - 複製時のID再生成と参照維持
+- 不正な複製ID対応表の拒否と入力非破壊
+- 横断検索の複数語、大小文字、結果上限、Editor移動先
 - Jumpの参照検証
 
 ### UI

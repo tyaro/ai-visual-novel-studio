@@ -61,6 +61,10 @@ button { color: inherit; }
 .brand h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .01em; }
 
 .project-actions { display: flex; align-items: center; gap: 10px; }
+.project-search-button { min-height: 36px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; color: #aaa6c3; background: rgba(255,255,255,.018); cursor: pointer; font-size: 9px; font-weight: 600; }
+.project-search-button:hover { border-color: rgba(141,124,255,.32); color: #d8d2ff; background: rgba(141,124,255,.09); }
+.project-search-button > span { color: #9d91e7; font-size: 15px; }
+.project-search-button kbd { margin-left: 3px; padding: 2px 4px; border: 1px solid rgba(255,255,255,.08); border-radius: 4px; color: #696c79; background: rgba(0,0,0,.16); font: inherit; font-size: 6px; }
 .save-state { color: #a4a6b3; font-size: 12px; margin-right: 8px; }
 .save-state i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #6ed6a1; margin-right: 7px; box-shadow: 0 0 9px rgba(110, 214, 161, .6); }
 .save-state.dirty i { background: #f0bb72; box-shadow: 0 0 9px rgba(240, 187, 114, .55); }
@@ -334,11 +338,13 @@ button { color: inherit; }
   .import-button { display: none; }
   .build-button { display: none; }
   .project-path { max-width: 230px; }
+  .project-search-button kbd { display: none; }
 }
 
 @media (max-width: 620px) {
   .topbar { padding: 12px 16px; }
   .save-state, .topbar .button.ghost { display: none; }
+  .project-search-button { width: 32px; padding: 0; justify-content: center; font-size: 0; }
   .history-actions button { width: 30px; padding: 0; font-size: 0; }
   .history-actions button span { margin: 0; font-size: 13px; }
   .file-actions .button.save-button { display: inline-flex; align-items: center; }

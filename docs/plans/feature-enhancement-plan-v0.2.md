@@ -155,7 +155,7 @@ OSプレイヤー設定
 1. M11A-1 共通編集履歴（完了）
 2. M11A-2 下書き離脱保護（完了）
 3. M11B-1 立ち絵・Voice・Asset管理（完了）
-4. M11B-2 複製と横断検索
+4. M11B-2 複製と横断検索（完了）
 5. M11C-1 Schema v2とJump Node
 6. M11C-2 選択シーンプレビュー
 7. M11C-3 Project基本設定
@@ -178,4 +178,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM11B-2「複製と横断検索」を実装する。詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。
+次はM11C-1「Project Schema v2とJump Node」を実装する。詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。

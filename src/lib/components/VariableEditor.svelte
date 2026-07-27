@@ -9,12 +9,13 @@
 
   export let project: Project;
   export let oncommand: (command: ProjectCommand) => boolean;
+  export let focusVariableId = "";
   export let onguardchange: DraftGuardReporter = () => undefined;
   export let onrequesttransition: DraftTransitionRequester = (proceed) => {
     void proceed();
   };
 
-  let selectedId = "";
+  let selectedId = focusVariableId;
   let loadedId = "";
   let draft: VariableDefinition | null = null;
   let baseline: VariableDefinition | null = null;

@@ -25,6 +25,8 @@
   export let bible: StudioStoryBible;
   export let busy = false;
   export let oncommand: (command: StoryBibleCommand) => boolean;
+  export let focusTab: "entries" | "characters" | "scenes" = "entries";
+  export let focusEntityId = "";
   export let onguardchange: DraftGuardReporter = () => undefined;
   export let onrequesttransition: DraftTransitionRequester = (proceed) => {
     void proceed();
@@ -40,19 +42,20 @@
     other: "その他",
   };
 
-  let tab: "entries" | "characters" | "scenes" = "entries";
+  let tab: "entries" | "characters" | "scenes" = focusTab;
   let query = "";
   let categoryFilter: StoryBibleEntryCategory | "all" = "all";
-  let selectedEntryId = "";
+  let selectedEntryId = focusTab === "entries" ? focusEntityId : "";
   let loadedEntryId = "";
   let entryDraft: StoryBibleEntry | null = null;
   let entryBaseline: StoryBibleEntry | null = null;
   let entryIsNew = false;
-  let selectedCharacterId = "";
+  let selectedCharacterId =
+    focusTab === "characters" ? focusEntityId : "";
   let loadedCharacterId = "";
   let characterDraft: CharacterBibleNote | null = null;
   let characterBaseline: CharacterBibleNote | null = null;
-  let selectedSceneId = "";
+  let selectedSceneId = focusTab === "scenes" ? focusEntityId : "";
   let loadedSceneId = "";
   let sceneDraft: SceneBibleNote | null = null;
   let sceneBaseline: SceneBibleNote | null = null;

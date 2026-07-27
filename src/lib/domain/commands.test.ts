@@ -240,4 +240,238 @@ describe("applyProjectCommand", () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
   });
+
+  it("duplicates a scene with fresh ids and rewrites only self transitions", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes.push({
+      id: "scene-next",
+      title: "次のシーン",
+      nodes: [{ id: "node-next-end", type: "end", endingName: "終了" }],
+    });
+    project.story.scenes[0].nodes.push({
+      id: "node-choice",
+      type: "choice",
+      choices: [
+        {
+          id: "choice-self",
+          label: "ここに残る",
+          targetSceneId: "scene-prologue",
+          condition: {
+            variableId: "flag",
+            operator: "eq",
+            value: true,
+          },
+          effects: [
+            { variableId: "flag", operation: "set", value: false },
+          ],
+        },
+        {
+          id: "choice-next",
+          label: "先へ進む",
+          targetSceneId: "scene-next",
+        },
+      ],
+    });
+    project.variables.push({
+      id: "flag",
+      name: "フラグ",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+
+    const result = applyProjectCommand(project, {
+      type: "story.scene.duplicate",
+      payload: {
+        sourceSceneId: "scene-prologue",
+        duplicateSceneId: "scene-prologue-copy",
+        nodeIds: [
+          { sourceId: "node-1", duplicateId: "copy-node-1" },
+          { sourceId: "node-2", duplicateId: "copy-node-2" },
+          { sourceId: "node-3", duplicateId: "copy-node-3" },
+          { sourceId: "node-choice", duplicateId: "copy-node-choice" },
+        ],
+        choiceIds: [
+          {
+            sourceNodeId: "node-choice",
+            sourceId: "choice-self",
+            duplicateId: "copy-choice-self",
+          },
+          {
+            sourceNodeId: "node-choice",
+            sourceId: "choice-next",
+            duplicateId: "copy-choice-next",
+          },
+        ],
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const duplicate = result.project.story.scenes[1];
+    expect(duplicate.id).toBe("scene-prologue-copy");
+    expect(duplicate.title).toBe("プロローグ — 放課後の約束 のコピー");
+    expect(duplicate.nodes.map((node) => node.id)).toEqual([
+      "copy-node-1",
+      "copy-node-2",
+      "copy-node-3",
+      "copy-node-choice",
+    ]);
+    const choiceNode = duplicate.nodes[3];
+    expect(choiceNode.type).toBe("choice");
+    if (choiceNode.type !== "choice") return;
+    expect(choiceNode.choices).toMatchObject([
+      {
+        id: "copy-choice-self",
+        targetSceneId: "scene-prologue-copy",
+        condition: { variableId: "flag" },
+        effects: [{ variableId: "flag" }],
+      },
+      {
+        id: "copy-choice-next",
+        targetSceneId: "scene-next",
+      },
+    ]);
+    expect(duplicate.backgroundAssetId).toBe("asset-classroom-evening");
+    expect(project.story.scenes).toHaveLength(2);
+  });
+
+  it("duplicates a choice node directly after its source and preserves references", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.splice(2, 0, {
+      id: "node-choice",
+      type: "choice",
+      choices: [
+        {
+          id: "choice-stay",
+          label: "残る",
+          targetSceneId: "scene-prologue",
+        },
+      ],
+    });
+
+    const result = applyProjectCommand(project, {
+      type: "story.node.duplicate",
+      payload: {
+        sceneId: "scene-prologue",
+        sourceNodeId: "node-choice",
+        duplicateNodeId: "node-choice-copy",
+        choiceIds: [
+          { sourceId: "choice-stay", duplicateId: "choice-stay-copy" },
+        ],
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const nodes = result.project.story.scenes[0].nodes;
+    expect(nodes[2].id).toBe("node-choice");
+    expect(nodes[3]).toEqual({
+      id: "node-choice-copy",
+      type: "choice",
+      choices: [
+        {
+          id: "choice-stay-copy",
+          label: "残る",
+          targetSceneId: "scene-prologue",
+        },
+      ],
+    });
+  });
+
+  it("distinguishes locally valid duplicate Choice ids by their parent Node", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes = [
+      {
+        id: "choice-node-a",
+        type: "choice",
+        choices: [
+          {
+            id: "local-choice",
+            label: "A",
+            targetSceneId: "scene-prologue",
+          },
+        ],
+      },
+      {
+        id: "choice-node-b",
+        type: "choice",
+        choices: [
+          {
+            id: "local-choice",
+            label: "B",
+            targetSceneId: "scene-prologue",
+          },
+        ],
+      },
+    ];
+
+    const result = applyProjectCommand(project, {
+      type: "story.scene.duplicate",
+      payload: {
+        sourceSceneId: "scene-prologue",
+        duplicateSceneId: "scene-copy",
+        nodeIds: [
+          { sourceId: "choice-node-a", duplicateId: "copy-node-a" },
+          { sourceId: "choice-node-b", duplicateId: "copy-node-b" },
+        ],
+        choiceIds: [
+          {
+            sourceNodeId: "choice-node-a",
+            sourceId: "local-choice",
+            duplicateId: "copy-choice-a",
+          },
+          {
+            sourceNodeId: "choice-node-b",
+            sourceId: "local-choice",
+            duplicateId: "copy-choice-b",
+          },
+        ],
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.project.story.scenes[1].nodes.flatMap((node) =>
+        node.type === "choice"
+          ? node.choices.map((choice) => choice.id)
+          : [],
+      ),
+    ).toEqual(["copy-choice-a", "copy-choice-b"]);
+  });
+
+  it("rejects incomplete and colliding duplicate id mappings without mutating input", () => {
+    const source = structuredClone(sampleProject);
+    const incomplete = applyProjectCommand(source, {
+      type: "story.scene.duplicate",
+      payload: {
+        sourceSceneId: "scene-prologue",
+        duplicateSceneId: "scene-copy",
+        nodeIds: [
+          { sourceId: "node-1", duplicateId: "copy-node-1" },
+        ],
+        choiceIds: [],
+      },
+    });
+    const collision = applyProjectCommand(source, {
+      type: "story.node.duplicate",
+      payload: {
+        sceneId: "scene-prologue",
+        sourceNodeId: "node-1",
+        duplicateNodeId: "node-2",
+        choiceIds: [],
+      },
+    });
+
+    expect(incomplete).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+    expect(collision).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+    expect(source).toEqual(sampleProject);
+  });
 });

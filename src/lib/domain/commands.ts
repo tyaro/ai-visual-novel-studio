@@ -11,11 +11,42 @@ import type {
 } from "./types";
 import { findAssetReferences } from "./asset-references";
 
+export interface DuplicateIdMapping {
+  sourceId: string;
+  duplicateId: string;
+}
+
+export interface DuplicateChoiceIdMapping extends DuplicateIdMapping {
+  sourceNodeId: string;
+}
+
+export type DuplicateSceneCommand = {
+  type: "story.scene.duplicate";
+  payload: {
+    sourceSceneId: string;
+    duplicateSceneId: string;
+    nodeIds: DuplicateIdMapping[];
+    choiceIds: DuplicateChoiceIdMapping[];
+  };
+};
+
+export type DuplicateNodeCommand = {
+  type: "story.node.duplicate";
+  payload: {
+    sceneId: string;
+    sourceNodeId: string;
+    duplicateNodeId: string;
+    choiceIds: DuplicateIdMapping[];
+  };
+};
+
 export type ProjectCommand =
   | { type: "project.rename"; payload: { title: string } }
   | { type: "character.upsert"; payload: Character }
   | { type: "asset.upsert"; payload: Asset }
   | { type: "story.scene.upsert"; payload: Scene }
+  | DuplicateSceneCommand
+  | DuplicateNodeCommand
   | { type: "story.start.set"; payload: { sceneId: string | null } }
   | { type: "variable.upsert"; payload: VariableDefinition }
   | { type: "settings.update"; payload: Partial<ProjectSettings> }
@@ -112,6 +143,18 @@ export function applyProjectCommand(
       break;
     }
 
+    case "story.scene.duplicate": {
+      const duplicationError = duplicateScene(project, command.payload);
+      if (duplicationError) return { ok: false, error: duplicationError };
+      break;
+    }
+
+    case "story.node.duplicate": {
+      const duplicationError = duplicateNode(project, command.payload);
+      if (duplicationError) return { ok: false, error: duplicationError };
+      break;
+    }
+
     case "story.start.set": {
       const { sceneId } = command.payload;
       if (sceneId !== null && !project.story.scenes.some((scene) => scene.id === sceneId)) {
@@ -164,6 +207,251 @@ export function applyProjectCommand(
 
   project.updatedAt = now;
   return { ok: true, project };
+}
+
+function duplicateScene(
+  project: Project,
+  payload: DuplicateSceneCommand["payload"],
+): CommandError | null {
+  const sourceIndex = project.story.scenes.findIndex(
+    (scene) => scene.id === payload.sourceSceneId,
+  );
+  if (sourceIndex < 0) {
+    return notFoundError(`複製元シーン '${payload.sourceSceneId}' が見つかりません。`);
+  }
+  if (
+    isBlank(payload.duplicateSceneId) ||
+    project.story.scenes.some((scene) => scene.id === payload.duplicateSceneId)
+  ) {
+    return invalidError("複製先Scene IDは空にできず、既存Scene IDと重複できません。");
+  }
+
+  const source = project.story.scenes[sourceIndex];
+  const nodeIdResult = validateIdMappings(
+    payload.nodeIds,
+    source.nodes.map((node) => node.id),
+    project.story.scenes.flatMap((scene) => scene.nodes.map((node) => node.id)),
+    "Node",
+  );
+  if (!nodeIdResult.ok) return nodeIdResult.error;
+
+  const sourceChoices = source.nodes.flatMap((node) =>
+    node.type === "choice"
+      ? node.choices.map((choice) => ({
+          sourceNodeId: node.id,
+          sourceId: choice.id,
+        }))
+      : [],
+  );
+  const choiceIdResult = validateChoiceIdMappings(
+    payload.choiceIds,
+    sourceChoices,
+    project.story.scenes.flatMap((scene) =>
+      scene.nodes.flatMap((node) =>
+        node.type === "choice" ? node.choices.map((choice) => choice.id) : [],
+      ),
+    ),
+  );
+  if (!choiceIdResult.ok) return choiceIdResult.error;
+
+  const duplicate: Scene = {
+    ...structuredClone(source),
+    id: payload.duplicateSceneId,
+    title: nextDuplicateSceneTitle(project, source.title),
+    nodes: source.nodes.map((node) => {
+      const cloned = structuredClone(node);
+      cloned.id = nodeIdResult.ids.get(node.id)!;
+      if (cloned.type === "choice") {
+        cloned.choices = cloned.choices.map((choice) => ({
+          ...choice,
+          id: choiceIdResult.ids.get(choiceMappingKey(node.id, choice.id))!,
+          targetSceneId:
+            choice.targetSceneId === source.id
+              ? payload.duplicateSceneId
+              : choice.targetSceneId,
+        }));
+      }
+      return cloned;
+    }),
+  };
+  project.story.scenes.splice(sourceIndex + 1, 0, duplicate);
+  return validateScene(project, duplicate);
+}
+
+function duplicateNode(
+  project: Project,
+  payload: DuplicateNodeCommand["payload"],
+): CommandError | null {
+  const scene = project.story.scenes.find(
+    (candidate) => candidate.id === payload.sceneId,
+  );
+  if (!scene) {
+    return notFoundError(`Nodeを複製するシーン '${payload.sceneId}' が見つかりません。`);
+  }
+  const sourceIndex = scene.nodes.findIndex(
+    (node) => node.id === payload.sourceNodeId,
+  );
+  if (sourceIndex < 0) {
+    return notFoundError(`複製元Node '${payload.sourceNodeId}' が見つかりません。`);
+  }
+  if (
+    isBlank(payload.duplicateNodeId) ||
+    project.story.scenes.some((candidate) =>
+      candidate.nodes.some((node) => node.id === payload.duplicateNodeId),
+    )
+  ) {
+    return invalidError("複製先Node IDは空にできず、既存Node IDと重複できません。");
+  }
+
+  const source = scene.nodes[sourceIndex];
+  const sourceChoiceIds =
+    source.type === "choice" ? source.choices.map((choice) => choice.id) : [];
+  const choiceIdResult = validateIdMappings(
+    payload.choiceIds,
+    sourceChoiceIds,
+    project.story.scenes.flatMap((candidate) =>
+      candidate.nodes.flatMap((node) =>
+        node.type === "choice" ? node.choices.map((choice) => choice.id) : [],
+      ),
+    ),
+    "Choice",
+  );
+  if (!choiceIdResult.ok) return choiceIdResult.error;
+
+  const duplicate = structuredClone(source);
+  duplicate.id = payload.duplicateNodeId;
+  if (duplicate.type === "choice") {
+    duplicate.choices = duplicate.choices.map((choice) => ({
+      ...choice,
+      id: choiceIdResult.ids.get(choice.id)!,
+    }));
+  }
+  scene.nodes.splice(sourceIndex + 1, 0, duplicate);
+  return validateScene(project, scene);
+}
+
+function validateIdMappings(
+  mappings: DuplicateIdMapping[],
+  sourceIds: string[],
+  occupiedIds: string[],
+  label: string,
+):
+  | { ok: true; ids: Map<string, string> }
+  | { ok: false; error: CommandError } {
+  if (!Array.isArray(mappings)) {
+    return {
+      ok: false,
+      error: invalidError(`${label} ID対応表の形式が不正です。`),
+    };
+  }
+  const expected = new Set(sourceIds);
+  const occupied = new Set(occupiedIds);
+  const ids = new Map<string, string>();
+  const duplicates = new Set<string>();
+  for (const mapping of mappings) {
+    if (
+      !mapping ||
+      typeof mapping.sourceId !== "string" ||
+      typeof mapping.duplicateId !== "string" ||
+      isBlank(mapping.sourceId) ||
+      isBlank(mapping.duplicateId) ||
+      !expected.has(mapping.sourceId) ||
+      ids.has(mapping.sourceId) ||
+      occupied.has(mapping.duplicateId) ||
+      duplicates.has(mapping.duplicateId)
+    ) {
+      return {
+        ok: false,
+        error: invalidError(
+          `${label} ID対応表に不足、余分なID、重複、または既存IDとの衝突があります。`,
+        ),
+      };
+    }
+    ids.set(mapping.sourceId, mapping.duplicateId);
+    duplicates.add(mapping.duplicateId);
+  }
+  if (ids.size !== expected.size) {
+    return {
+      ok: false,
+      error: invalidError(`${label} ID対応表に不足または余分なIDがあります。`),
+    };
+  }
+  return { ok: true, ids };
+}
+
+function validateChoiceIdMappings(
+  mappings: DuplicateChoiceIdMapping[],
+  sourceChoices: Array<{ sourceNodeId: string; sourceId: string }>,
+  occupiedIds: string[],
+):
+  | { ok: true; ids: Map<string, string> }
+  | { ok: false; error: CommandError } {
+  if (!Array.isArray(mappings)) {
+    return {
+      ok: false,
+      error: invalidError("Choice ID対応表の形式が不正です。"),
+    };
+  }
+  const expected = new Set(
+    sourceChoices.map((choice) =>
+      choiceMappingKey(choice.sourceNodeId, choice.sourceId),
+    ),
+  );
+  const occupied = new Set(occupiedIds);
+  const ids = new Map<string, string>();
+  const duplicates = new Set<string>();
+  for (const mapping of mappings) {
+    if (
+      !mapping ||
+      typeof mapping.sourceNodeId !== "string" ||
+      typeof mapping.sourceId !== "string" ||
+      typeof mapping.duplicateId !== "string" ||
+      isBlank(mapping.sourceNodeId) ||
+      isBlank(mapping.sourceId) ||
+      isBlank(mapping.duplicateId)
+    ) {
+      return {
+        ok: false,
+        error: invalidError("Choice ID対応表の形式が不正です。"),
+      };
+    }
+    const key = choiceMappingKey(mapping.sourceNodeId, mapping.sourceId);
+    if (
+      !expected.has(key) ||
+      ids.has(key) ||
+      occupied.has(mapping.duplicateId) ||
+      duplicates.has(mapping.duplicateId)
+    ) {
+      return {
+        ok: false,
+        error: invalidError(
+          "Choice ID対応表に不足、余分なID、重複、または既存IDとの衝突があります。",
+        ),
+      };
+    }
+    ids.set(key, mapping.duplicateId);
+    duplicates.add(mapping.duplicateId);
+  }
+  if (ids.size !== expected.size) {
+    return {
+      ok: false,
+      error: invalidError("Choice ID対応表に不足または余分なIDがあります。"),
+    };
+  }
+  return { ok: true, ids };
+}
+
+function choiceMappingKey(nodeId: string, choiceId: string): string {
+  return `${nodeId}\u0000${choiceId}`;
+}
+
+function nextDuplicateSceneTitle(project: Project, sourceTitle: string): string {
+  const base = `${sourceTitle} のコピー`;
+  const titles = new Set(project.story.scenes.map((scene) => scene.title));
+  if (!titles.has(base)) return base;
+  let suffix = 2;
+  while (titles.has(`${base} ${suffix}`)) suffix += 1;
+  return `${base} ${suffix}`;
 }
 
 function validateCharacter(
@@ -390,6 +678,10 @@ function invalid(message: string): CommandResult {
 
 function notFound(message: string): CommandResult {
   return { ok: false, error: { code: "NOT_FOUND", message } };
+}
+
+function notFoundError(message: string): CommandError {
+  return { code: "NOT_FOUND", message };
 }
 
 function inUse(message: string): CommandError {

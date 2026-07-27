@@ -80,10 +80,10 @@
 
 ## M11: 長編編集・編集安全性
 
-- [ ] ProjectとStory Bibleの共通Undo / Redo
-- [ ] 未適用フォームのApply / Discard / Stay
-- [ ] 立ち絵表情・Voice・Asset管理
-- [ ] Scene / Node複製と横断検索
+- [x] ProjectとStory Bibleの共通Undo / Redo
+- [x] 未適用フォームのApply / Discard / Stay
+- [x] 立ち絵表情・Voice・Asset管理
+- [x] Scene / Node複製と横断検索
 - [ ] Project Schema v2とJump Node
 - [ ] 選択SceneプレビューとProject基本設定
 
