@@ -232,6 +232,27 @@ button { color: inherit; }
 .ai-error-message .message-body p { color: #d4a7a7; }
 @keyframes ai-pulse { 65% { box-shadow: 0 0 0 7px rgba(155,140,242,0); } }
 
+.ai-fallback-card { margin: 3px 0 20px 37px; padding: 16px; border: 1px solid rgba(224,155,86,.28); border-radius: 13px; background: linear-gradient(145deg, rgba(55,42,34,.96), rgba(26,27,36,.98)); box-shadow: 0 13px 30px rgba(0,0,0,.22); }
+.fallback-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fallback-heading h3 { margin: 2px 0 0; font-size: 13px; }
+.fallback-kicker { color: #df9c62; font-size: 7px; font-weight: 700; letter-spacing: .16em; }
+.fallback-category { padding: 3px 7px; border-radius: 99px; color: #e6b689; background: rgba(224,155,86,.12); font-size: 7px; font-weight: 700; }
+.fallback-category.invalid-response { color: #ecaaa9; background: rgba(215,89,95,.13); }
+.fallback-status { margin: 11px 0 5px; color: #d1c9c1; font-size: 10px; line-height: 1.65; }
+.fallback-error { margin: 0; color: #bc8e8d; font-size: 8px; line-height: 1.55; }
+.retained-request { display: grid; gap: 5px; margin-top: 11px; padding: 9px 10px; border: 1px solid rgba(255,255,255,.065); border-radius: 8px; background: rgba(8,9,14,.25); }
+.retained-request span { color: #89cda9; font-size: 7px; font-weight: 700; }
+.retained-request q { max-height: 48px; overflow: auto; color: #bbbcc6; font-size: 9px; line-height: 1.5; quotes: "「" "」"; overflow-wrap: anywhere; }
+.offline-route { display: grid; gap: 3px; margin-top: 9px; padding: 9px 10px; border: 1px solid rgba(141,124,255,.16); border-radius: 8px; background: rgba(141,124,255,.065); }
+.offline-route span { color: #8f83da; font-size: 7px; font-weight: 700; letter-spacing: .08em; }
+.offline-route strong { color: #d0c9f5; font-size: 10px; }
+.offline-route p { margin: 1px 0 0; color: #8d8f9c; font-size: 8px; line-height: 1.55; }
+.fallback-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; margin-top: 13px; }
+.fallback-actions .button { min-height: 30px; padding: 0 10px; font-size: 8px; }
+.fallback-close { min-height: 30px; padding: 0 3px; border: 0; color: #747785; background: transparent; cursor: pointer; font-size: 8px; }
+.fallback-close:hover { color: #b5b7c0; }
+.fallback-close:disabled { opacity: .45; cursor: default; }
+
 .ai-proposal-card, .inspector-card { margin: 3px 0 20px 37px; padding: 16px; border: 1px solid rgba(141,124,255,.25); border-radius: 13px; background: linear-gradient(145deg, rgba(39,35,59,.94), rgba(25,26,36,.98)); box-shadow: 0 13px 30px rgba(0,0,0,.2); }
 .ai-proposal-heading, .inspector-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .ai-proposal-heading h3, .inspector-heading h3 { margin: 2px 0 0; font-size: 13px; }

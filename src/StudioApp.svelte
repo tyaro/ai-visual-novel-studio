@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AiFallbackCard from "./lib/components/AiFallbackCard.svelte";
   import AiProposalCard from "./lib/components/AiProposalCard.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
@@ -17,6 +18,11 @@
     createConversationGreeting,
     trimChatHistory,
   } from "./lib/ai/conversation";
+  import {
+    createAiFailureRecovery,
+    createAiRetryRequest,
+    type AiFailureRecovery,
+  } from "./lib/ai/fallback";
   import { createAiGateway } from "./lib/ai/gateway";
   import { previewAiProposal, type AiProposalPreview } from "./lib/ai/proposal";
   import {
@@ -24,6 +30,7 @@
     type AiProposal,
     type AiProviderConfig,
     type ChatMessage,
+    type GenerateAiProposalRequest,
   } from "./lib/ai/types";
   import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
   import { inspectProject } from "./lib/domain/inspector";
@@ -75,6 +82,7 @@
   let aiConfig = loadAiConfig();
   let aiBusy = false;
   let aiInlineError = "";
+  let aiFailureRecovery: AiFailureRecovery | null = null;
   let pendingProposal: AiProposalPreview | null = null;
   let pendingProposalMessageId: string | null = null;
   let aiUndoHistory: Project[] = [];
@@ -360,6 +368,7 @@
     recommendation?: string,
   ): void {
     if (aiBusy || chatHistoryBusy) return;
+    aiFailureRecovery = null;
     if (pendingProposalMessageId) {
       pendingProposal = null;
       settlePendingProposal("変更案 · 新しいガイドにより破棄");
@@ -386,6 +395,7 @@
 
   function beginRecommendedWorkflow(): void {
     if (aiBusy || chatHistoryBusy) return;
+    aiFailureRecovery = null;
     if (pendingProposalMessageId) {
       pendingProposal = null;
       settlePendingProposal("変更案 · 次作業確認により破棄");
@@ -465,17 +475,27 @@
     }
     pendingProposal = null;
     pendingProposalMessageId = null;
+    aiFailureRecovery = null;
     setMessages([...messages, createChatMessage("user", prompt)]);
     draft = "";
+    await executeAiRequest({
+      provider: structuredClone(aiConfig),
+      prompt,
+      conversation,
+      project: structuredClone(project),
+    });
+  }
+
+  async function executeAiRequest(
+    request: GenerateAiProposalRequest,
+    keepRecoveryVisible = false,
+  ): Promise<void> {
     aiInlineError = "";
+    if (!keepRecoveryVisible) aiFailureRecovery = null;
     aiBusy = true;
     try {
-      const proposal = await aiGateway.generateProposal({
-        provider: structuredClone(aiConfig),
-        prompt,
-        conversation,
-        project: structuredClone(project),
-      });
+      const proposal = await aiGateway.generateProposal(request);
+      aiFailureRecovery = null;
       presentProposal(
         proposal,
         `${proposal.commands.length}件の変更案 · AI相談`,
@@ -483,15 +503,47 @@
       );
     } catch (error) {
       const normalized = normalizeProjectError(error);
-      aiInlineError = `変更案を生成できませんでした。${normalized.message}`;
-      if (normalized.code === "AI_CREDENTIAL_MISSING") {
-        showAiSettings = true;
-        aiSettingsError = normalized.message;
-      }
+      aiFailureRecovery = createAiFailureRecovery(request, normalized);
       notify(normalized.message, "error");
     } finally {
       aiBusy = false;
     }
+  }
+
+  async function retryFailedAiRequest(): Promise<void> {
+    const recovery = aiFailureRecovery;
+    if (!recovery || aiBusy || chatHistoryBusy) return;
+    await executeAiRequest(createAiRetryRequest(recovery, aiConfig), true);
+  }
+
+  function continueWithOfflineFallback(): void {
+    const recovery = aiFailureRecovery;
+    if (!recovery || aiBusy || chatHistoryBusy) return;
+    aiFailureRecovery = null;
+    if (recovery.plan.workflowId) {
+      beginGuidedWorkflow(
+        recovery.plan.workflowId,
+        `AI相談の依頼は履歴に保持されています。${recovery.plan.workflowReason}`,
+      );
+      return;
+    }
+    assistantMode = "guide";
+    guidedWorkflowSession = null;
+    draft = "";
+    aiInlineError = "";
+    setMessages([
+      ...messages,
+      createChatMessage(
+        "assistant",
+        `AI相談の依頼は履歴に保持されています。${recovery.plan.workflowReason} 外部AIが利用できるようになったら、AI相談から同じ内容を再度依頼できます。`,
+        "AI障害 · 制作ガイドへ切替",
+      ),
+    ]);
+  }
+
+  function dismissAiFailure(): void {
+    if (aiBusy) return;
+    aiFailureRecovery = null;
   }
 
   function presentProposal(
@@ -578,6 +630,7 @@
     const previousPendingProposal = pendingProposal;
     const previousPendingProposalMessageId = pendingProposalMessageId;
     const previousAiUndoHistory = aiUndoHistory;
+    const previousAiFailureRecovery = aiFailureRecovery;
     const previousAssistantMode = assistantMode;
     const previousGuidedWorkflowSession = guidedWorkflowSession;
     const previousDraft = draft;
@@ -605,6 +658,7 @@
       pendingProposal = previousPendingProposal;
       pendingProposalMessageId = previousPendingProposalMessageId;
       aiUndoHistory = previousAiUndoHistory;
+      aiFailureRecovery = previousAiFailureRecovery;
       assistantMode = previousAssistantMode;
       guidedWorkflowSession = previousGuidedWorkflowSession;
       draft = previousDraft;
@@ -764,6 +818,7 @@
     pendingProposal = null;
     pendingProposalMessageId = null;
     aiUndoHistory = [];
+    aiFailureRecovery = null;
     guidedWorkflowSession = null;
     if (resetAssistantMode) assistantMode = "guide";
     if (resetAssistantMode || hadGuidedWorkflow) draft = "";
@@ -1001,6 +1056,16 @@
                   </div>
                 </article>
               {/each}
+              {#if aiFailureRecovery}
+                <AiFallbackCard
+                  recovery={aiFailureRecovery}
+                  busy={aiBusy}
+                  onretry={() => void retryFailedAiRequest()}
+                  onguide={continueWithOfflineFallback}
+                  onsettings={openAiSettings}
+                  onclose={dismissAiFailure}
+                />
+              {/if}
               {#if aiInlineError}
                 <article class="message assistant-message ai-error-message">
                   <div class="ai-avatar" aria-hidden="true">!</div>

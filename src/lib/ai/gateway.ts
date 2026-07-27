@@ -45,6 +45,12 @@ export class BrowserAiGateway implements AiGateway {
   readonly native = false;
 
   async generateProposal(request: GenerateAiProposalRequest): Promise<AiProposal> {
+    if (shouldSimulateBrowserAiFailure()) {
+      throw operationError(
+        "AI_PROVIDER_UNAVAILABLE",
+        "障害デモ: 外部AI Providerへ接続できません。",
+      );
+    }
     const quotedName = request.prompt.match(/[「『](.+?)[」』]/)?.[1];
     const existing = request.project.characters.find(
       (character) => character.role === "protagonist",
@@ -100,6 +106,17 @@ export class BrowserAiGateway implements AiGateway {
       "APIキーの削除はデスクトップアプリで利用できます。",
     );
   }
+}
+
+let browserAiFailureDemoConsumed = false;
+
+function shouldSimulateBrowserAiFailure(): boolean {
+  if (typeof window === "undefined") return false;
+  const mode = new URLSearchParams(window.location.search).get("aiFallbackDemo");
+  if (mode === "unavailable") return true;
+  if (mode !== "once" || browserAiFailureDemoConsumed) return false;
+  browserAiFailureDemoConsumed = true;
+  return true;
 }
 
 export function assertAiProposal(input: unknown): AiProposal {

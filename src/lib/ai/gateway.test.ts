@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBlankProject } from "../domain/project";
 import { sampleProject } from "../domain/sample-project";
 import { assertAiProposal, BrowserAiGateway } from "./gateway";
 
 describe("BrowserAiGateway", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("returns a deterministic, unapplied Project Command proposal", async () => {
     const gateway = new BrowserAiGateway();
     const proposal = await gateway.generateProposal({
@@ -36,6 +40,27 @@ describe("BrowserAiGateway", () => {
 
     expect(proposal.commands).toEqual([]);
     expect(proposal.summary).toContain("主人公");
+  });
+
+  it("fails only the first request in the one-shot fallback demo", async () => {
+    vi.stubGlobal("window", {
+      location: { search: "?aiFallbackDemo=once" },
+    });
+    const gateway = new BrowserAiGateway();
+    const request = {
+      provider: { type: "openai" as const, model: "gpt-5.6-sol" },
+      prompt: "主人公を『奏』にして",
+      conversation: [],
+      project: structuredClone(sampleProject),
+    };
+
+    await expect(gateway.generateProposal(request)).rejects.toEqual({
+      code: "AI_PROVIDER_UNAVAILABLE",
+      message: "障害デモ: 外部AI Providerへ接続できません。",
+    });
+    await expect(gateway.generateProposal(request)).resolves.toMatchObject({
+      provider: "browser-demo",
+    });
   });
 
   it("rejects asset commands and malformed envelopes at the trust boundary", () => {
