@@ -77,3 +77,28 @@
 - [x] Project別の制作専用保存と参照整合性
 - [x] 世界・人物・シーン設定の閲覧編集UI
 - [x] 検索、場所の使用シーン逆引き、制作状況表示
+
+## M11: 長編編集・編集安全性
+
+- [ ] ProjectとStory Bibleの共通Undo / Redo
+- [ ] 未適用フォームのApply / Discard / Stay
+- [ ] 立ち絵表情・Voice・Asset管理
+- [ ] Scene / Node複製と横断検索
+- [ ] Project Schema v2とJump Node
+- [ ] 選択SceneプレビューとProject基本設定
+
+## M12: 分岐品質・Runtime操作性
+
+- [ ] 複合条件、条件分岐Node、分岐マップ
+- [ ] 全Ending経路検査とBuild前検査ゲート
+- [ ] 複数セーブと全文Backlog
+- [ ] Auto、Skip、音量、全画面
+- [ ] OSアプリデータ領域へのプレイヤー設定保存
+
+## M13: 演出・AI拡張
+
+- [ ] SE、背景・BGM制御、フェード
+- [ ] 複数立ち絵、立ち位置、表示・退場
+- [ ] Runtime Saveでの演出状態復元
+- [ ] Story Bibleの選択的AIコンテキスト
+- [ ] Node単位AI差分と長編向け固定ガイド

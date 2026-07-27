@@ -132,6 +132,7 @@ my-novel/
 - [Windowsエディター配布設計 v0.1](docs/design/06-windows-editor-release-v0.1.md)
 - [Windowsリリース完全性・署名準備設計 v0.1](docs/design/07-windows-release-integrity-v0.1.md)
 - [M10 設定資料庫・Story Bible設計 v0.1](docs/design/11-story-bible-v0.1.md)
-- [機能面強化計画 v0.1](docs/plans/feature-enhancement-plan-v0.1.md)
+- [M11 長編編集・編集安全性設計 v0.1](docs/design/12-long-form-editing-safety-v0.1.md)
+- [機能面強化計画 v0.2](docs/plans/feature-enhancement-plan-v0.2.md)
 - [Windowsエディターのリリース手順](docs/releases/windows.md)
 - [MVPロードマップ](docs/roadmap.md)

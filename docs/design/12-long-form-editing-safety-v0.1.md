@@ -1,0 +1,373 @@
+# M11 長編編集・編集安全性設計 v0.1
+
+## 1. 目的
+
+手動編集、AI変更、Story Bible編集を同じ安全境界へ統合し、誤操作を戻せることと、未適用の下書きを失わないことを保証する。その上で長編制作に必要なAsset割当、複製、検索、通常遷移、安全なプレビューを追加する。
+
+## 2. 確定方針
+
+- Undo / RedoはProjectとStory Bibleの両方へ適用する。
+- ProjectとStory Bibleを一つの編集時系列で扱う。
+- 外部利用者がいないため、Project Schemaは破壊的変更を許容する。
+- M11のプレビューは選択シーンの先頭から初期変数で開始する。
+- 音量などのプレイヤー環境設定はOSのアプリデータ領域へ保存する。
+
+## 3. M11の範囲
+
+### M11A 編集履歴と下書き保護
+
+- 共通Undo / Redo
+- AI Undoの統合
+- 未適用フォームの離脱確認
+- Project切替とアプリ終了時の下書き保護
+
+### M11B 長編編集
+
+- 立ち絵表情とVoice Assetの割当
+- Asset管理
+- シーンとNodeの複製
+- 横断検索
+
+### M11C 遷移とプレビュー
+
+- Project Schema v2
+- Jump Node
+- 選択シーン先頭からのプレビュー
+- Project基本設定UI
+
+M11に含めないもの:
+
+- Node途中からのプレビュー
+- 複合条件と条件分岐Node
+- 分岐マップ
+- 複数セーブ、Auto、Skip、音量、全画面
+- SE、フェード、複数立ち絵
+- Story BibleのAI送信
+
+## 4. 共通編集履歴
+
+### 4.1 状態単位
+
+履歴はProjectとStory Bibleの組を一つのSnapshotとして保持する。
+
+```ts
+interface StudioSnapshot {
+  project: Project;
+  storyBible: StudioStoryBible;
+}
+
+interface StudioHistoryEntry {
+  id: string;
+  label: string;
+  before: StudioSnapshot;
+  after: StudioSnapshot;
+  createdAt: string;
+}
+
+interface StudioEditHistory {
+  undo: StudioHistoryEntry[];
+  redo: StudioHistoryEntry[];
+}
+```
+
+- Snapshotは`structuredClone`した値だけを保持する。
+- 履歴上限は100件とする。
+- 履歴はメモリ内だけに保持し、アプリ再起動後には復元しない。
+- Project切替、Project作成、Project復旧で履歴を空にする。
+- 明示保存と自動保存では履歴を空にしない。
+
+### 4.2 履歴へ記録する操作
+
+- すべてのProject Command
+- すべてのStory Bible Command
+- 複数Project Commandを一括適用するAI変更
+- Project変更に伴うStory Bibleのreconcile
+- M11で追加する複製、Asset割当、設定変更
+
+履歴へ記録しない操作:
+
+- Project作成、読込、保存
+- 自動保存、Story Bible保存
+- Runtimeの進行、セーブ、ロード
+- AI会話履歴
+- Editor内の未適用下書き
+
+### 4.3 Command適用
+
+Project CommandとStory Bible Commandは、親の共通Dispatcherを経由する。
+
+1. 適用前Snapshotを作る。
+2. 対象Commandを純粋関数で検証・適用する。
+3. Project変更時はStory Bibleをreconcileする。
+4. 適用後Snapshotを作る。
+5. 前後に差分があればUndoへ1件追加する。
+6. 新しい通常編集を行った時点でRedoを空にする。
+7. Project自動保存とStory Bible保存を必要な側だけ予約する。
+
+AI提案に複数Commandが含まれる場合は、全Command適用を一つの履歴エントリーにする。
+
+### 4.4 Undo / Redo
+
+Undo:
+
+1. Undo末尾の`before`を現在状態へ適用する。
+2. 対象EntryをRedoへ移す。
+3. ProjectとStory Bibleの差分がある側を保存予約する。
+4. Projectを未保存状態にする。
+
+Redo:
+
+1. Redo末尾の`after`を現在状態へ適用する。
+2. 対象EntryをUndoへ戻す。
+3. 差分がある側を保存予約する。
+4. Projectを未保存状態にする。
+
+キーボード操作:
+
+- Undo: `Ctrl+Z`
+- Redo: `Ctrl+Y`または`Ctrl+Shift+Z`
+
+入力欄内のOS標準Undoを妨げないため、`input`、`textarea`、編集可能要素へフォーカスがある間はStudio履歴を操作しない。
+
+### 4.5 保存失敗
+
+- 保存失敗で履歴を破棄しない。
+- 画面状態と履歴は維持し、既存通知領域へエラーを表示する。
+- 次の編集または明示保存で再保存できるようにする。
+- Project切替前に保存チェーンが残っていても、対象Sessionへだけ保存する。
+
+## 5. 未適用下書き保護
+
+### 5.1 対象
+
+- Character Editor
+- Story EditorのSceneとNode
+- Variable Editor
+- Story Bible Editor
+- Project基本設定
+
+各Editorは正本から読み込んだ`baseline`と現在の`draft`を保持し、正規化後の差分でdirtyを判定する。
+
+### 5.2 保護する遷移
+
+- Entity選択の変更
+- SceneまたはNode選択の変更
+- 制作モードの変更
+- Projectの新規作成・読込
+- 自動保存からの復旧
+- Build開始
+- ブラウザー再読込
+- Tauriウィンドウ終了
+
+### 5.3 確認操作
+
+共通確認UIは次の3択を提供する。
+
+- Apply: 検証してCommandを適用してから移動する。
+- Discard: 下書きを破棄して移動する。
+- Stay: 移動を中止して編集を続ける。
+
+入力が不正でApplyできない場合は、DiscardまたはStayだけを選べる。
+
+### 5.4 新規Entity
+
+- 「追加」では正本へ即時追加せず、新規下書きを開く。
+- Applyで初めてupsert Commandを実行する。
+- Discardでは正本を変更しない。
+- IDは下書き作成時に生成し、Applyまで同じIDを維持する。
+
+## 6. 立ち絵・Voice・Asset管理
+
+### Character Editor
+
+- `character`種別Assetから立ち絵を選択する。
+- 表情名とAsset IDの組を追加、更新、削除する。
+- 同一Character内で表情名を重複させない。
+- 未使用の立ち絵と不足表情を表示する。
+
+### Story Editor
+
+- Dialogue NodeのCharacterを選ぶと、登録済み表情だけを候補にする。
+- `voice`種別AssetからVoiceを選択する。
+- 現在の自由入力expressionは候補選択へ置き換え、未登録値は検証エラーにする。
+
+### Asset管理
+
+- 表示名変更はProject Commandを経由する。
+- 参照中Assetは削除しない既存制約を維持する。
+- 未使用Assetだけを削除可能にする。
+- 元ファイル削除は復元困難なためM11では行わず、Project登録解除として扱う。
+
+## 7. 複製と検索
+
+### Scene複製
+
+- Scene IDと全Node IDを新規生成する。
+- Scene内Choice IDも新規生成する。
+- 複製元Scene自身を指す遷移は複製先Sceneへ置き換える。
+- 外部Sceneへの遷移は維持する。
+- Story BibleのScene Noteは既定では複製せず、確認で選べるようにする。
+
+### Node複製
+
+- Node IDを新規生成する。
+- Choice NodeではChoice IDも新規生成する。
+- 遷移先、条件、効果、Asset参照は維持する。
+
+### 横断検索
+
+検索対象:
+
+- Character名、概要、特徴
+- Scene名
+- Dialogue、Narration、Choiceの本文
+- Variable名、説明
+- Story Bible名、本文、タグ
+
+検索結果は対象EditorとEntityを示し、選択すると対応位置を開く。未適用下書きがある場合は離脱確認を先に行う。
+
+## 8. Project Schema v2とJump Node
+
+### Schema方針
+
+- `PROJECT_SCHEMA_VERSION`を2へ更新する。
+- Rust型、TypeScript型、共有Schema、サンプルProject、テストfixtureを一括更新する。
+- v1 Projectは`UNSUPPORTED_SCHEMA_VERSION`として拒否する。
+- v1からv2への自動移行は実装しない。
+
+### Jump Node
+
+```ts
+interface JumpNode {
+  id: string;
+  type: "jump";
+  targetSceneId: SceneId;
+}
+```
+
+- Jump到達時に対象Sceneの先頭へ遷移する。
+- 遷移先Sceneは必須で、削除済みSceneを参照できない。
+- Jump Nodeより後ろのNodeは実行されないためInspectorで警告する。
+- Scene削除時はChoiceとJumpの両方からの参照を検査する。
+- 到達可能性とEnding到達性はChoiceとJumpを辺として扱う。
+
+## 9. 安全な選択シーンプレビュー
+
+- Story Editorから選択Sceneをプレビュー対象に指定できる。
+- すべてのVariableをProjectの初期値へ戻す。
+- 対象Sceneの`nodeIndex = 0`から開始する。
+- Projectの正式な`startSceneId`は変更しない。
+- Runtime SaveやGame.exeの進行へ影響させない。
+- Node途中開始、任意の変数注入、演出状態注入は行わない。
+
+## 10. Project基本設定とOSプレイヤー設定
+
+### M11のProject基本設定
+
+Projectへ保存する項目:
+
+- タイトル
+- 説明
+- ゲーム幅・高さ
+- 既定テキスト速度
+- ウィンドウタイトル
+
+既存のProject Commandと`settings.update`を使用する。
+
+### M12のOSプレイヤー設定
+
+Projectへ保存しない項目:
+
+- BGM、Voice、SE音量
+- Auto待機時間
+- Skip方針
+- 全画面状態
+
+これらはTauriのOSアプリデータ領域へ保存し、作品IDで名前空間を分ける。作品フォルダ、Project JSON、Game.exe配布フォルダには含めない。
+
+## 11. 実装単位
+
+### M11A-1 共通編集履歴
+
+- Snapshotと履歴ドメイン
+- 共通Dispatcher
+- AI Undo統合
+- Undo / Redo UIとショートカット
+- 保存連携と単体テスト
+
+### M11A-2 下書き保護
+
+- dirty契約
+- 共通確認UI
+- 各Editorへの適用
+- beforeunloadとTauri終了確認
+
+### M11B-1 Asset割当
+
+- Character Portrait Editor
+- Dialogue expression / Voice選択
+- Asset表示名変更と登録解除
+
+### M11B-2 複製・検索
+
+- Scene / Node複製Command
+- ID再生成と参照維持
+- 横断検索UI
+
+### M11C-1 Schema v2 / Jump
+
+- Rust / TypeScript型
+- Schema再生成
+- Command、Runtime、Inspector、Editor
+
+### M11C-2 プレビュー・設定
+
+- 選択Sceneプレビュー
+- Project基本設定UI
+
+## 12. テスト方針
+
+### Domain
+
+- Project Command、Story Bible Command、AI一括変更の履歴追加
+- Undo / Redoの順序、Redo破棄、100件上限、入力非破壊
+- Project削除とStory Bible reconcileの一括Undo
+- 複製時のID再生成と参照維持
+- Jumpの参照検証
+
+### UI
+
+- 入力欄内UndoとStudio Undoの競合防止
+- Apply / Discard / Stay
+- Entity、Mode、Project切替、Build、終了時の下書き保護
+- Portrait、expression、Voice割当
+- 検索結果から対象Editorを開く
+- 選択Sceneプレビューで正式な開始Sceneを変更しない
+
+### Runtime / Inspector
+
+- Jump遷移
+- Jumpを含む到達可能性とEnding到達性
+- 選択Scene開始時の変数初期化
+- v1拒否とv2読込
+
+### 完了コマンド
+
+- `pnpm check`
+- `pnpm test`
+- `pnpm build`
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --check`
+- `cargo check --manifest-path src-tauri/Cargo.toml`
+- `cargo test --manifest-path src-tauri/Cargo.toml`
+- Schema再生成後に差分が残らない
+
+## 13. M11完了条件
+
+- Project、Story Bible、AI変更をUndo / Redoできる。
+- 未適用下書きを警告なしに失う経路がない。
+- 立ち絵表情とVoiceを既存Assetから設定できる。
+- SceneとNodeを安全に複製・検索できる。
+- Jumpで通常のScene遷移を作れる。
+- 選択Sceneの先頭から安全にプレビューできる。
+- Project基本設定を編集できる。
+- 実画面で編集、Undo、Redo、離脱確認、再保存を確認する。
