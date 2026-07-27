@@ -66,6 +66,11 @@ button { color: inherit; }
 .save-state.dirty i { background: #f0bb72; box-shadow: 0 0 9px rgba(240, 187, 114, .55); }
 .save-state.error { color: #e99c9c; }
 .save-state.error i { background: #e97575; box-shadow: 0 0 9px rgba(233, 117, 117, .55); }
+.history-actions { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.018); }
+.history-actions button { min-height: 30px; padding: 0 9px; border: 0; border-radius: 7px; color: #aaa0e9; background: transparent; cursor: pointer; font-size: 9px; font-weight: 600; }
+.history-actions button:hover:not(:disabled) { background: rgba(141,124,255,.12); }
+.history-actions button:disabled { color: #545663; cursor: default; }
+.history-actions button span { margin-right: 3px; font-size: 13px; }
 .button { border: 1px solid var(--line); background: #1a1b24; border-radius: 8px; min-height: 36px; padding: 0 15px; cursor: pointer; font-size: 12px; font-weight: 600; }
 .button:disabled { opacity: .45; cursor: default; }
 .button:hover { border-color: rgba(255,255,255,.18); background: #20212c; }
@@ -215,8 +220,6 @@ button { color: inherit; }
 .toast.error { border-color: rgba(229,117,117,.25); color: #f0c0c0; background: rgba(54,28,32,.94); }
 
 .ai-heading-actions { display: flex; align-items: center; gap: 7px; }
-.undo-ai-button { min-height: 30px; padding: 0 10px; border: 1px solid rgba(141,124,255,.25); border-radius: 8px; color: #aaa0e9; background: rgba(141,124,255,.08); cursor: pointer; font-size: 9px; font-weight: 600; }
-.undo-ai-button:hover { background: rgba(141,124,255,.15); }
 .reset-chat-button { min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; color: #898c99; background: #181923; cursor: pointer; font-size: 9px; }
 .reset-chat-button:hover { color: #c5c7d0; background: #22232e; }
 .reset-chat-button:disabled { opacity: .45; cursor: default; }
@@ -323,6 +326,8 @@ button { color: inherit; }
 @media (max-width: 620px) {
   .topbar { padding: 12px 16px; }
   .save-state, .topbar .button.ghost { display: none; }
+  .history-actions button { width: 30px; padding: 0; font-size: 0; }
+  .history-actions button span { margin: 0; font-size: 13px; }
   .file-actions .button.save-button { display: inline-flex; align-items: center; }
   .file-actions .button.save-button span { display: none; }
   .brand .eyebrow { display: none; }

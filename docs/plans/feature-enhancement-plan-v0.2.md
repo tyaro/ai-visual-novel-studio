@@ -52,11 +52,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - OpenAI / Ollama、差分確認、AI障害時の固定ガイド引継ぎ
 - Project別AI会話履歴
 - Story Bibleによる世界、場所、人物、シーン設定管理
+- Project・Story Bible・AI変更を統合した共通Undo / Redo
 - Windowsインストーラー、成果物完全性・署名検証
 
 ### 残っている主要課題
 
-- 手動編集とStory Bibleを含む共通Undo / Redo
 - 未適用フォームの離脱保護
 - 立ち絵表情とVoiceの既存Asset割当UI
 - シーン・Nodeの複製、検索、通常遷移
@@ -152,7 +152,7 @@ OSプレイヤー設定
 
 ## 6. 実装順
 
-1. M11A-1 共通編集履歴
+1. M11A-1 共通編集履歴（完了）
 2. M11A-2 下書き離脱保護
 3. M11B-1 立ち絵・Voice・Asset管理
 4. M11B-2 複製と横断検索
@@ -178,4 +178,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM11A-1「ProjectとStory Bibleの共通編集履歴」を実装する。M11Aの詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。
+次はM11A-2「下書き離脱保護」を実装する。M11Aの詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。

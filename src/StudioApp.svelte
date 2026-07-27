@@ -25,7 +25,11 @@
     type AiFailureRecovery,
   } from "./lib/ai/fallback";
   import { createAiGateway } from "./lib/ai/gateway";
-  import { previewAiProposal, type AiProposalPreview } from "./lib/ai/proposal";
+  import {
+    commandLabel,
+    previewAiProposal,
+    type AiProposalPreview,
+  } from "./lib/ai/proposal";
   import {
     DEFAULT_AI_PROVIDER,
     type AiProposal,
@@ -46,6 +50,17 @@
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
+  import {
+    createStudioEditHistory,
+    createStudioSnapshot,
+    recordStudioEdit,
+    redoStudioEdit,
+    studioProjectsEqual,
+    studioStoryBiblesEqual,
+    undoStudioEdit,
+    type StudioEditHistory,
+    type StudioSnapshot,
+  } from "./lib/history/studio-history";
   import {
     GUIDED_WORKFLOWS,
     advanceGuidedWorkflow,
@@ -81,6 +96,7 @@
   let storyBibleBusy = false;
   let storyBiblePendingSaves = 0;
   let storyBibleSaveChain: Promise<void> = Promise.resolve();
+  let editHistory: StudioEditHistory = createStudioEditHistory();
 
   let showNewProject = false;
   let newProjectTitle = "新しい物語";
@@ -99,7 +115,6 @@
   let aiFailureRecovery: AiFailureRecovery | null = null;
   let pendingProposal: AiProposalPreview | null = null;
   let pendingProposalMessageId: string | null = null;
-  let aiUndoHistory: Project[] = [];
   let assistantMode: "guide" | "ai" = "guide";
   let guidedWorkflowSession: GuidedWorkflowSession | null = null;
   let chatHistoryBusy = false;
@@ -110,6 +125,7 @@
   let credentialRegistered = false;
   let inspectorVisible = false;
   let inspectionRevision = 0;
+  let editorRevision = 0;
   let editorMode: "chat" | "bible" | "characters" | "story" | "variables" = "chat";
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
@@ -141,6 +157,8 @@
     gateway.native,
   );
   $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
+  $: undoHistoryEntry = editHistory.undo[editHistory.undo.length - 1] ?? null;
+  $: redoHistoryEntry = editHistory.redo[editHistory.redo.length - 1] ?? null;
   $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
   $: composerPlaceholder =
     assistantMode === "ai"
@@ -290,9 +308,11 @@
       const recovered = await gateway.recoverProject(session.rootPath);
       project = recovered;
       await restoreStoryBible({ ...session, project: recovered });
+      editorRevision += 1;
       if (pendingProposalMessageId) {
         settlePendingProposal("変更案 · Project復旧により破棄");
       }
+      editHistory = createStudioEditHistory();
       clearAiTransientState(true);
       session = { ...session, recovery: undefined };
       isDirty = true;
@@ -352,7 +372,10 @@
         importedCount += 1;
       }
       thumbnails = nextThumbnails;
-      markProjectDirty(nextProject);
+      applyProjectTransition(
+        `${importedCount}件のアセットを取り込み`,
+        nextProject,
+      );
       selectedAssetType = importType;
       notify(`${importedCount}件のアセットを取り込みました。`, "success");
     } catch (error) {
@@ -593,11 +616,16 @@
   function applyPendingProposal(): void {
     if (!pendingProposal) return;
     const guided = pendingProposal.proposal.provider === "guided-workflow";
-    aiUndoHistory = [...aiUndoHistory.slice(-9), structuredClone(project)];
     const appliedCount = pendingProposal.proposal.commands.length;
     const nextProject = pendingProposal.nextProject;
     pendingProposal = null;
-    markProjectDirty(nextProject, true);
+    applyProjectTransition(
+      guided
+        ? `固定ガイド変更（${appliedCount}件）`
+        : `AI変更（${appliedCount}件）`,
+      nextProject,
+      true,
+    );
     settlePendingProposal(`${appliedCount}件の変更 · 適用済み`);
     notify(guided ? "固定ガイドの変更案を適用しました。" : "AIの変更案を適用しました。", "success");
   }
@@ -605,23 +633,6 @@
   function discardPendingProposal(): void {
     pendingProposal = null;
     settlePendingProposal("変更案 · 破棄済み");
-  }
-
-  function undoAiChange(): void {
-    const previous = aiUndoHistory.at(-1);
-    if (!previous) return;
-    aiUndoHistory = aiUndoHistory.slice(0, -1);
-    pendingProposal = null;
-    markProjectDirty(structuredClone(previous), true);
-    setMessages([
-      ...messages,
-      createChatMessage(
-        "assistant",
-        "直前に適用した変更を元に戻しました。",
-        "Undoを適用",
-      ),
-    ]);
-    notify("直前の変更を元に戻しました。", "success");
   }
 
   function settlePendingProposal(commandLabel: string): void {
@@ -646,7 +657,6 @@
     const previousMessages = messages;
     const previousPendingProposal = pendingProposal;
     const previousPendingProposalMessageId = pendingProposalMessageId;
-    const previousAiUndoHistory = aiUndoHistory;
     const previousAiFailureRecovery = aiFailureRecovery;
     const previousAssistantMode = assistantMode;
     const previousGuidedWorkflowSession = guidedWorkflowSession;
@@ -674,7 +684,6 @@
       messages = previousMessages;
       pendingProposal = previousPendingProposal;
       pendingProposalMessageId = previousPendingProposalMessageId;
-      aiUndoHistory = previousAiUndoHistory;
       aiFailureRecovery = previousAiFailureRecovery;
       assistantMode = previousAssistantMode;
       guidedWorkflowSession = previousGuidedWorkflowSession;
@@ -701,7 +710,7 @@
       notify(result.error.message, "error");
       return;
     }
-    markProjectDirty(result.project);
+    applyProjectTransition(commandLabel(command), result.project);
   }
 
   function handleStoryBibleCommand(command: StoryBibleCommand): void {
@@ -710,23 +719,104 @@
       notify(result.error.message, "error");
       return;
     }
-    storyBible = result.bible;
-    if (session) queueStoryBibleSave(session, project, storyBible);
+    recordAndApplyStudioEdit(
+      storyBibleCommandLabel(command),
+      project,
+      result.bible,
+      true,
+    );
   }
 
-  function markProjectDirty(nextProject: Project, preserveAiHistory = false): void {
-    if (!preserveAiHistory) {
-      if (pendingProposalMessageId) settlePendingProposal("変更案 · Project編集により破棄");
+  function applyProjectTransition(
+    label: string,
+    nextProject: Project,
+    preserveAiState = false,
+  ): boolean {
+    const nextBible = reconcileStoryBible(storyBible, nextProject);
+    return recordAndApplyStudioEdit(
+      label,
+      nextProject,
+      nextBible,
+      preserveAiState,
+    );
+  }
+
+  function recordAndApplyStudioEdit(
+    label: string,
+    nextProject: Project,
+    nextBible: StudioStoryBible,
+    preserveAiState = false,
+  ): boolean {
+    const result = recordStudioEdit(
+      editHistory,
+      label,
+      createStudioSnapshot(project, storyBible),
+      createStudioSnapshot(nextProject, nextBible),
+    );
+    if (!result.recorded) return false;
+    editHistory = result.history;
+    applyStudioSnapshot(result.entry.after, { preserveAiState });
+    return true;
+  }
+
+  function undoLastEdit(): void {
+    if (busyAction || buildBusy) return;
+    const result = undoStudioEdit(editHistory);
+    if (!result.applied) return;
+    editHistory = result.history;
+    applyStudioSnapshot(result.snapshot, { refreshTimestamps: true });
+    notify(`「${result.entry.label}」を元に戻しました。`, "success");
+  }
+
+  function redoLastEdit(): void {
+    if (busyAction || buildBusy) return;
+    const result = redoStudioEdit(editHistory);
+    if (!result.applied) return;
+    editHistory = result.history;
+    applyStudioSnapshot(result.snapshot, { refreshTimestamps: true });
+    notify(`「${result.entry.label}」をやり直しました。`, "success");
+  }
+
+  function applyStudioSnapshot(
+    source: StudioSnapshot,
+    options: {
+      preserveAiState?: boolean;
+      refreshTimestamps?: boolean;
+    } = {},
+  ): void {
+    const snapshot = createStudioSnapshot(source.project, source.storyBible);
+    const projectChanged = !studioProjectsEqual(project, snapshot.project);
+    const bibleChanged = !studioStoryBiblesEqual(
+      storyBible,
+      snapshot.storyBible,
+    );
+    if (!projectChanged && !bibleChanged) return;
+
+    if (options.refreshTimestamps) {
+      const now = new Date().toISOString();
+      if (projectChanged) snapshot.project.updatedAt = now;
+      if (bibleChanged) snapshot.storyBible.updatedAt = now;
+    }
+    if (projectChanged && !options.preserveAiState) {
+      if (pendingProposalMessageId) {
+        settlePendingProposal("変更案 · Project編集により破棄");
+      }
       clearAiTransientState();
     }
-    project = nextProject;
-    const reconciledBible = reconcileStoryBible(storyBible, nextProject);
-    if (JSON.stringify(reconciledBible) !== JSON.stringify(storyBible)) {
-      storyBible = reconciledBible;
-      if (session) queueStoryBibleSave(session, nextProject, storyBible);
+    if (projectChanged) {
+      project = snapshot.project;
+      isDirty = true;
+      scheduleAutosave();
     }
-    isDirty = true;
-    scheduleAutosave();
+    if (bibleChanged) {
+      storyBible = snapshot.storyBible;
+      if (session) queueStoryBibleSave(session, snapshot.project, storyBible);
+    }
+    if (!projectChanged && bibleChanged && options.refreshTimestamps) {
+      isDirty = true;
+      autosaveState = "idle";
+    }
+    if (options.refreshTimestamps) editorRevision += 1;
   }
 
   function scheduleAutosave(): void {
@@ -756,6 +846,7 @@
     if (autosaveTimer) clearTimeout(autosaveTimer);
     session = nextSession;
     project = nextSession.project;
+    editHistory = createStudioEditHistory();
     clearAiTransientState(true);
     isDirty = false;
     autosaveState = "idle";
@@ -767,6 +858,7 @@
       restoreChatHistory(nextSession),
       restoreStoryBible(nextSession),
     ]);
+    editorRevision += 1;
   }
 
   async function restoreStoryBible(nextSession: ProjectSession): Promise<void> {
@@ -897,9 +989,69 @@
   }
 
   function handleGlobalKeydown(event: KeyboardEvent): void {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "s") {
       event.preventDefault();
       void saveCurrentProject();
+      return;
+    }
+    if (isTextEditingTarget(event.target)) return;
+    if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redoLastEdit();
+      else undoLastEdit();
+      return;
+    }
+    if (key === "y") {
+      event.preventDefault();
+      redoLastEdit();
+    }
+  }
+
+  function isTextEditingTarget(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      target.closest(
+        "input, textarea, [contenteditable]:not([contenteditable='false'])",
+      ) !== null
+    );
+  }
+
+  function storyBibleCommandLabel(command: StoryBibleCommand): string {
+    switch (command.type) {
+      case "entry.upsert":
+        return `設定資料「${command.payload.name}」を追加・更新`;
+      case "entry.delete":
+        return `設定資料「${
+          storyBible.entries.find(
+            (entry) => entry.id === command.payload.entryId,
+          )?.name ?? command.payload.entryId
+        }」を削除`;
+      case "character-note.upsert":
+        return `人物補足「${
+          project.characters.find(
+            (character) => character.id === command.payload.characterId,
+          )?.name ?? command.payload.characterId
+        }」を更新`;
+      case "character-note.delete":
+        return `人物補足「${
+          project.characters.find(
+            (character) => character.id === command.payload.characterId,
+          )?.name ?? command.payload.characterId
+        }」を削除`;
+      case "scene-note.upsert":
+        return `シーン補足「${
+          project.story.scenes.find(
+            (scene) => scene.id === command.payload.sceneId,
+          )?.title ?? command.payload.sceneId
+        }」を更新`;
+      case "scene-note.delete":
+        return `シーン補足「${
+          project.story.scenes.find(
+            (scene) => scene.id === command.payload.sceneId,
+          )?.title ?? command.payload.sceneId
+        }」を削除`;
     }
   }
 
@@ -907,7 +1059,6 @@
     const hadGuidedWorkflow = guidedWorkflowSession !== null;
     pendingProposal = null;
     pendingProposalMessageId = null;
-    aiUndoHistory = [];
     aiFailureRecovery = null;
     guidedWorkflowSession = null;
     if (resetAssistantMode) assistantMode = "guide";
@@ -1061,6 +1212,26 @@
 
     <div class="project-actions">
       <span class:dirty={isDirty} class:error={autosaveState === "error"} class="save-state"><i></i> {saveStateLabel}</span>
+      <div class="history-actions" aria-label="編集履歴">
+        <button
+          type="button"
+          onclick={undoLastEdit}
+          disabled={!undoHistoryEntry || busyAction !== null || buildBusy}
+          title={undoHistoryEntry
+            ? `元に戻す: ${undoHistoryEntry.label} (Ctrl+Z)`
+            : "元に戻せる編集はありません"}
+          aria-label="元に戻す"
+        ><span aria-hidden="true">↶</span> Undo</button>
+        <button
+          type="button"
+          onclick={redoLastEdit}
+          disabled={!redoHistoryEntry || busyAction !== null || buildBusy}
+          title={redoHistoryEntry
+            ? `やり直す: ${redoHistoryEntry.label} (Ctrl+Y / Ctrl+Shift+Z)`
+            : "やり直せる編集はありません"}
+          aria-label="やり直す"
+        ><span aria-hidden="true">↷</span> Redo</button>
+      </div>
       <div class="file-actions">
         <button class="button ghost" type="button" onclick={openNewProjectModal} disabled={busyAction !== null}>新規</button>
         <button class="button ghost" type="button" onclick={openExistingProject} disabled={busyAction !== null}>開く</button>
@@ -1103,9 +1274,6 @@
                 <h2>物語をつくる</h2>
               </div>
               <div class="ai-heading-actions">
-                {#if aiUndoHistory.length > 0}
-                  <button class="undo-ai-button" type="button" onclick={undoAiChange}>↶ Undo変更</button>
-                {/if}
                 {#if session && messages.length > 1}
                   <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={chatHistoryBusy || aiBusy}>会話をリセット</button>
                 {/if}
@@ -1245,18 +1413,26 @@
             </div>
           </div>
         {:else if editorMode === "bible"}
-          <StoryBibleEditor
-            {project}
-            bible={storyBible}
-            busy={storyBibleBusy}
-            oncommand={handleStoryBibleCommand}
-          />
+          {#key editorRevision}
+            <StoryBibleEditor
+              {project}
+              bible={storyBible}
+              busy={storyBibleBusy}
+              oncommand={handleStoryBibleCommand}
+            />
+          {/key}
         {:else if editorMode === "characters"}
-          <CharacterEditor {project} oncommand={handleProjectCommand} />
+          {#key editorRevision}
+            <CharacterEditor {project} oncommand={handleProjectCommand} />
+          {/key}
         {:else if editorMode === "story"}
-          <StoryEditor {project} oncommand={handleProjectCommand} />
+          {#key editorRevision}
+            <StoryEditor {project} oncommand={handleProjectCommand} />
+          {/key}
         {:else}
-          <VariableEditor {project} oncommand={handleProjectCommand} />
+          {#key editorRevision}
+            <VariableEditor {project} oncommand={handleProjectCommand} />
+          {/key}
         {/if}
       </div>
     </section>

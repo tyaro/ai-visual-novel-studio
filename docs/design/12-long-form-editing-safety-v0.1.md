@@ -289,6 +289,8 @@ Projectへ保存しない項目:
 
 ### M11A-1 共通編集履歴
 
+実装済み。
+
 - Snapshotと履歴ドメイン
 - 共通Dispatcher
 - AI Undo統合
