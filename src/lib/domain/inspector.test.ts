@@ -63,7 +63,9 @@ describe("inspectProject", () => {
   });
 
   it("reports missing portrait once before expression-specific findings", () => {
-    const findings = inspectProject(structuredClone(sampleProject));
+    const project = structuredClone(sampleProject);
+    project.characters[0].portraits = [];
+    const findings = inspectProject(project);
     expect(
       findings.filter((finding) => finding.id.startsWith("asset.portrait.missing:")),
     ).toHaveLength(1);

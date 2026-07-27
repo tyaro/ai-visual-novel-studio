@@ -51,8 +51,9 @@
   $: selectedNode = draft?.nodes.find((node) => node.id === selectedNodeId);
   $: backgroundAssets = project.assets.filter((asset) => asset.type === "background");
   $: bgmAssets = project.assets.filter((asset) => asset.type === "bgm");
+  $: voiceAssets = project.assets.filter((asset) => asset.type === "voice");
   $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeScene);
-  $: draftCanApply = canApplyScene(draft);
+  $: draftCanApply = canApplyScene(draft, project);
   $: onguardchange(
     draft
       ? {
@@ -180,6 +181,35 @@
       ...draft,
       nodes: draft.nodes.map((candidate) => (candidate.id === node.id ? node : candidate)),
     };
+  }
+
+  function updateDialogueCharacter(
+    node: Extract<StoryNode, { type: "dialogue" }>,
+    characterId: string,
+  ): void {
+    const character = project.characters.find(
+      (candidate) => candidate.id === characterId,
+    );
+    const expression =
+      node.expression &&
+      character?.portraits.some(
+        (portrait) => portrait.expression === node.expression,
+      )
+        ? node.expression
+        : undefined;
+    updateSelectedNode({
+      ...node,
+      characterId,
+      expression,
+    });
+  }
+
+  function dialogueExpressions(characterId: string): string[] {
+    return (
+      project.characters
+        .find((character) => character.id === characterId)
+        ?.portraits.map((portrait) => portrait.expression) ?? []
+    );
   }
 
   function deleteNode(): void {
@@ -405,15 +435,18 @@
     };
   }
 
-  function canApplyScene(scene: Scene | null): boolean {
+  function canApplyScene(
+    scene: Scene | null,
+    currentProject: Project,
+  ): boolean {
     if (!scene?.title.trim()) return false;
     return applyProjectCommand(
-      project,
+      currentProject,
       {
         type: "story.scene.upsert",
         payload: normalizeScene(scene),
       },
-      project.updatedAt,
+      currentProject.updatedAt,
     ).ok;
   }
 
@@ -499,11 +532,52 @@
               <label>本文<textarea value={selectedNode.text} oninput={(event) => updateSelectedNode({ ...selectedNode, text: event.currentTarget.value })} rows="6"></textarea></label>
             {:else if selectedNode.type === "dialogue"}
               <label>話者
-                <select value={selectedNode.characterId} onchange={(event) => updateSelectedNode({ ...selectedNode, characterId: event.currentTarget.value })}>
+                <select value={selectedNode.characterId} onchange={(event) => updateDialogueCharacter(selectedNode, event.currentTarget.value)}>
                   {#each project.characters as character}<option value={character.id}>{character.name}</option>{/each}
                 </select>
               </label>
-              <label>表情<input value={selectedNode.expression ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, expression: event.currentTarget.value || undefined })} placeholder="smile" /></label>
+              <label>表情
+                <select
+                  value={selectedNode.expression ?? ""}
+                  onchange={(event) =>
+                    updateSelectedNode({
+                      ...selectedNode,
+                      expression: event.currentTarget.value || undefined,
+                    })}
+                >
+                  <option value="">指定なし</option>
+                  {#if selectedNode.expression && !dialogueExpressions(selectedNode.characterId).includes(selectedNode.expression)}
+                    <option value={selectedNode.expression} disabled>未登録: {selectedNode.expression}</option>
+                  {/if}
+                  {#each dialogueExpressions(selectedNode.characterId) as expression}
+                    <option value={expression}>{expression}</option>
+                  {/each}
+                </select>
+                {#if !dialogueExpressions(selectedNode.characterId).length}
+                  <small>Character Editorで立ち絵と表情を登録できます。</small>
+                {/if}
+              </label>
+              <label>Voice
+                <select
+                  value={selectedNode.voiceAssetId ?? ""}
+                  onchange={(event) =>
+                    updateSelectedNode({
+                      ...selectedNode,
+                      voiceAssetId: event.currentTarget.value || undefined,
+                    })}
+                >
+                  <option value="">指定なし</option>
+                  {#if selectedNode.voiceAssetId && !voiceAssets.some((asset) => asset.id === selectedNode.voiceAssetId)}
+                    <option value={selectedNode.voiceAssetId} disabled>未登録: {selectedNode.voiceAssetId}</option>
+                  {/if}
+                  {#each voiceAssets as asset}
+                    <option value={asset.id}>{asset.name}</option>
+                  {/each}
+                </select>
+                {#if !voiceAssets.length}
+                  <small>Voice Assetを取り込むと選択できます。</small>
+                {/if}
+              </label>
               <label>台詞<textarea value={selectedNode.text} oninput={(event) => updateSelectedNode({ ...selectedNode, text: event.currentTarget.value })} rows="5"></textarea></label>
             {:else if selectedNode.type === "choice"}
               <div class="subheading"><strong>選択肢</strong><button type="button" onclick={() => addChoice(selectedNode)}>＋ 選択肢</button></div>
@@ -614,6 +688,7 @@
   input, select { height: 32px; }
   textarea { resize: vertical; line-height: 1.6; }
   input:focus, select:focus, textarea:focus { border-color: rgba(141,124,255,.6); }
+  label small { display: block; margin-top: 5px; color: #686b79; font-size: 7px; font-weight: 400; }
   .node-workspace { min-height: 0; display: grid; grid-template-columns: 165px 1fr; }
   .node-list { min-width: 0; overflow: auto; border-right: 1px solid var(--line); background: #111219; }
   .node-add { display: grid; grid-template-columns: 1fr 30px; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }

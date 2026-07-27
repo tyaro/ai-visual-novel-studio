@@ -48,6 +48,7 @@
     StoryBibleCommand,
     StudioStoryBible,
   } from "./lib/bible/types";
+  import { findAssetReferences } from "./lib/domain/asset-references";
   import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
@@ -143,6 +144,7 @@
   let allowWindowClose = false;
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
+  let assetNameDrafts: Record<string, string> = {};
   let messages: ChatMessage[] = [createConversationGreeting()];
 
   const assetTypes: Array<{ id: AssetType | "all"; label: string }> = [
@@ -994,6 +996,7 @@
     if (autosaveTimer) clearTimeout(autosaveTimer);
     activeDraftGuard = null;
     pendingDraftTransition = null;
+    assetNameDrafts = {};
     session = nextSession;
     project = nextSession.project;
     editHistory = createStudioEditHistory();
@@ -1341,6 +1344,64 @@
     if (asset.width && asset.height) return `${asset.type} · ${asset.width} × ${asset.height}`;
     return asset.mediaType ? `${asset.type} · ${asset.mediaType}` : asset.type;
   }
+
+  function setAssetNameDraft(assetId: string, name: string): void {
+    assetNameDrafts = { ...assetNameDrafts, [assetId]: name };
+  }
+
+  function renameAsset(
+    asset: Asset,
+    rawName = assetNameDrafts[asset.id] ?? asset.name,
+  ): void {
+    const name = rawName.trim();
+    if (!name) {
+      notify("アセットの表示名は空にできません。", "error");
+      return;
+    }
+    if (name === asset.name) {
+      clearAssetNameDraft(asset.id);
+      return;
+    }
+    if (
+      handleProjectCommand({
+        type: "asset.upsert",
+        payload: { ...structuredClone(asset), name },
+      })
+    ) {
+      clearAssetNameDraft(asset.id);
+      notify(`アセット名を「${name}」へ変更しました。`, "success");
+    }
+  }
+
+  function clearAssetNameDraft(assetId: string): void {
+    if (!(assetId in assetNameDrafts)) return;
+    const nextDrafts = { ...assetNameDrafts };
+    delete nextDrafts[assetId];
+    assetNameDrafts = nextDrafts;
+  }
+
+  function unregisterAsset(asset: Asset): void {
+    const references = findAssetReferences(project, asset.id);
+    if (references.length > 0) {
+      notify(`参照中のため登録解除できません: ${references[0].label}`, "error");
+      return;
+    }
+    if (
+      !window.confirm(
+        `アセット「${asset.name}」のProject登録を解除しますか？\n元ファイルはOS上に残ります。`,
+      )
+    ) {
+      return;
+    }
+    if (
+      handleProjectCommand({
+        type: "entity.delete",
+        payload: { entityType: "asset", id: asset.id },
+      })
+    ) {
+      notify(`アセット「${asset.name}」の登録を解除しました。`, "success");
+    }
+  }
 </script>
 
 <svelte:window onkeydown={handleGlobalKeydown} />
@@ -1636,7 +1697,8 @@
 
     <div class="asset-strip">
       {#each filteredAssets as asset (asset.id)}
-        <article class="asset-card">
+        {@const references = findAssetReferences(project, asset.id)}
+        <article class:in-use={references.length > 0} class="asset-card">
           <div class="asset-thumb">
             {#if thumbnails[asset.id]}
               <img src={thumbnails[asset.id]} alt={`${asset.name}のサムネイル`} />
@@ -1644,7 +1706,45 @@
               <span>{iconForAsset(asset.type)}</span>
             {/if}
           </div>
-          <div><strong>{asset.name}</strong><span>{assetMetadata(asset)}</span></div>
+          <div class="asset-details">
+            <label>
+              <span>表示名</span>
+              <div class="asset-name-row">
+                <input
+                  value={assetNameDrafts[asset.id] ?? asset.name}
+                  oninput={(event) =>
+                    setAssetNameDraft(asset.id, event.currentTarget.value)}
+                  onchange={(event) =>
+                    renameAsset(asset, event.currentTarget.value)}
+                  aria-label={`${asset.name}の表示名`}
+                />
+                <button
+                  class="asset-rename"
+                  type="button"
+                  onclick={() => renameAsset(asset)}
+                  disabled={(assetNameDrafts[asset.id] ?? asset.name).trim() ===
+                    asset.name}
+                >反映</button>
+              </div>
+            </label>
+            <span class="asset-meta">{assetMetadata(asset)}</span>
+            <div class="asset-management">
+              <span
+                class:used={references.length > 0}
+                title={references.map((reference) => reference.label).join("\n")}
+              >
+                {references.length ? `使用中 ${references.length}` : "未使用"}
+              </span>
+              <button
+                type="button"
+                onclick={() => unregisterAsset(asset)}
+                disabled={references.length > 0}
+                title={references.length
+                  ? `参照中: ${references.map((reference) => reference.label).join("、")}`
+                  : "Project登録だけを解除し、元ファイルは残します"}
+              >登録解除</button>
+            </div>
+          </div>
         </article>
       {:else}
         <div class="empty-assets">この種類のアセットはまだありません。</div>

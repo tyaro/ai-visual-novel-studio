@@ -66,6 +66,107 @@ describe("applyProjectCommand", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
   });
 
+  it("does not delete a portrait or voice asset that is in use", () => {
+    for (const id of [
+      "asset-akari-smile",
+      "asset-akari-prologue-voice",
+    ]) {
+      const result = applyProjectCommand(sampleProject, {
+        type: "entity.delete",
+        payload: { entityType: "asset", id },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "ENTITY_IN_USE" },
+      });
+    }
+  });
+
+  it("rejects duplicate expressions and non-character portrait assets", () => {
+    const character = structuredClone(sampleProject.characters[0]);
+    character.portraits.push({
+      expression: " smile ",
+      assetId: "asset-akari-smile",
+    });
+    const duplicate = applyProjectCommand(sampleProject, {
+      type: "character.upsert",
+      payload: character,
+    });
+    expect(duplicate).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+
+    character.portraits = [
+      {
+        expression: "smile",
+        assetId: "asset-classroom-evening",
+      },
+    ];
+    const wrongType = applyProjectCommand(sampleProject, {
+      type: "character.upsert",
+      payload: character,
+    });
+    expect(wrongType).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
+
+  it("rejects a dialogue expression that is not registered for its speaker", () => {
+    const scene = structuredClone(sampleProject.story.scenes[0]);
+    const dialogue = scene.nodes.find((node) => node.type === "dialogue");
+    if (!dialogue || dialogue.type !== "dialogue") {
+      throw new Error("sample dialogue is missing");
+    }
+    dialogue.expression = "angry";
+
+    const result = applyProjectCommand(sampleProject, {
+      type: "story.scene.upsert",
+      payload: scene,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
+
+  it("rejects removing a portrait expression used by dialogue", () => {
+    const character = structuredClone(sampleProject.characters[0]);
+    character.portraits = [];
+
+    const result = applyProjectCommand(sampleProject, {
+      type: "character.upsert",
+      payload: character,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
+
+  it("renames an asset without changing its references", () => {
+    const asset = structuredClone(
+      sampleProject.assets.find(
+        (candidate) => candidate.id === "asset-akari-smile",
+      )!,
+    );
+    asset.name = "あかり・笑顔（更新）";
+    const result = applyProjectCommand(sampleProject, {
+      type: "asset.upsert",
+      payload: asset,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.project.characters[0].portraits[0].assetId,
+    ).toBe(asset.id);
+    expect(
+      result.project.assets.find((candidate) => candidate.id === asset.id)?.name,
+    ).toBe("あかり・笑顔（更新）");
+  });
+
   it("rejects a dialogue that references a missing character", () => {
     const result = applyProjectCommand(sampleProject, {
       type: "story.scene.upsert",

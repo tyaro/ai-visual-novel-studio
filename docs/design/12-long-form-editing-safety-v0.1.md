@@ -215,12 +215,17 @@ interface EditorDraftGuard {
 - 表情名とAsset IDの組を追加、更新、削除する。
 - 同一Character内で表情名を重複させない。
 - 未使用の立ち絵と不足表情を表示する。
+- 表情名は前後空白を除去し、空文字と正規化後の重複を拒否する。
+- 立ち絵に指定できるAssetは`character`種別だけとし、Character適用時に全Dialogue参照も再検証する。
+- Dialogueから参照中の表情を外した場合はCharacterを適用できず、不足表情として修正対象を示す。
 
 ### Story Editor
 
 - Dialogue NodeのCharacterを選ぶと、登録済み表情だけを候補にする。
 - `voice`種別AssetからVoiceを選択する。
 - 現在の自由入力expressionは候補選択へ置き換え、未登録値は検証エラーにする。
+- 話者を変更したとき、変更先Characterに存在しない表情は`指定なし`へ戻す。
+- 表情とVoiceはどちらも任意だが、値がある場合は対応するCharacterまたはAssetに存在しなければならない。
 
 ### Asset管理
 
@@ -228,6 +233,18 @@ interface EditorDraftGuard {
 - 参照中Assetは削除しない既存制約を維持する。
 - 未使用Assetだけを削除可能にする。
 - 元ファイル削除は復元困難なためM11では行わず、Project登録解除として扱う。
+- Asset参照元をCharacter立ち絵、Scene背景、Scene BGM、Dialogue Voiceに分けて表示する。
+- 登録解除は`entity.delete(asset)`を使い、Undo / Redoと自動保存の対象にする。
+- 登録解除してもProjectフォルダ内の元ファイルと生成済みサムネイルは削除しない。
+
+### M11B-1受け入れ条件
+
+- Character Editorで表情名と既存`character` Assetの組を追加、変更、削除できる。
+- 空の表情名、重複表情、異なる種別または存在しないAsset参照をProject Commandが拒否する。
+- Dialogue Editorで話者ごとの登録済み表情と既存`voice` Assetを選択でき、未登録表情を保存できない。
+- Assetの表示名変更と未使用Assetの登録解除が共通編集履歴へ記録される。
+- 参照中Assetの登録解除はUIとProject Commandの両方で拒否され、参照元を確認できる。
+- Asset登録解除後もOS上の元ファイルは残る。
 
 ## 7. 複製と検索
 
@@ -338,6 +355,8 @@ Projectへ保存しない項目:
 - beforeunloadとTauri終了確認
 
 ### M11B-1 Asset割当
+
+実装済み。
 
 - Character Portrait Editor
 - Dialogue expression / Voice選択

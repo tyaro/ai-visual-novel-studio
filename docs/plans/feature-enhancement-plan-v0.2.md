@@ -54,11 +54,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - Story Bibleによる世界、場所、人物、シーン設定管理
 - Project・Story Bible・AI変更を統合した共通Undo / Redo
 - Character、Variable、Story、Story Bibleの未適用下書き保護
+- 立ち絵表情・Dialogue Voice割当、Asset表示名変更・安全な登録解除
 - Windowsインストーラー、成果物完全性・署名検証
 
 ### 残っている主要課題
 
-- 立ち絵表情とVoiceの既存Asset割当UI
 - シーン・Nodeの複製、検索、通常遷移
 - 分岐網羅、複合条件、Ending経路の可視化
 - 複数セーブ、Auto、Skip、全文Backlog、音量、全画面
@@ -154,7 +154,7 @@ OSプレイヤー設定
 
 1. M11A-1 共通編集履歴（完了）
 2. M11A-2 下書き離脱保護（完了）
-3. M11B-1 立ち絵・Voice・Asset管理
+3. M11B-1 立ち絵・Voice・Asset管理（完了）
 4. M11B-2 複製と横断検索
 5. M11C-1 Schema v2とJump Node
 6. M11C-2 選択シーンプレビュー
@@ -178,4 +178,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM11B-1「立ち絵・Voice・Asset管理」を実装する。詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。
+次はM11B-2「複製と横断検索」を実装する。詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。

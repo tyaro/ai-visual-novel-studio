@@ -9,6 +9,7 @@ import type {
   VariableEffect,
   VariableValue,
 } from "./types";
+import { findAssetReferences } from "./asset-references";
 
 export type ProjectCommand =
   | { type: "project.rename"; payload: { title: string } }
@@ -58,11 +59,23 @@ export function applyProjectCommand(
     }
 
     case "character.upsert": {
-      const character = command.payload;
+      const character = {
+        ...structuredClone(command.payload),
+        portraits: command.payload.portraits.map((portrait) => ({
+          ...portrait,
+          expression: portrait.expression.trim(),
+        })),
+      };
       if (isBlank(character.id) || isBlank(character.name)) {
         return invalid("キャラクターのIDと名前は必須です。");
       }
-      upsert(project.characters, structuredClone(character));
+      upsert(project.characters, character);
+      const characterError = validateCharacter(project, character);
+      if (characterError) return { ok: false, error: characterError };
+      for (const scene of project.story.scenes) {
+        const sceneError = validateScene(project, scene);
+        if (sceneError) return { ok: false, error: sceneError };
+      }
       break;
     }
 
@@ -72,11 +85,24 @@ export function applyProjectCommand(
         return invalid("アセットのID、名前、相対パスは必須です。");
       }
       upsert(project.assets, structuredClone(asset));
+      for (const character of project.characters) {
+        const characterError = validateCharacter(project, character);
+        if (characterError) return { ok: false, error: characterError };
+      }
+      for (const scene of project.story.scenes) {
+        const sceneError = validateScene(project, scene);
+        if (sceneError) return { ok: false, error: sceneError };
+      }
       break;
     }
 
     case "story.scene.upsert": {
-      const scene = command.payload;
+      const scene = structuredClone(command.payload);
+      for (const node of scene.nodes) {
+        if (node.type === "dialogue" && node.expression !== undefined) {
+          node.expression = node.expression.trim();
+        }
+      }
       if (isBlank(scene.id) || isBlank(scene.title)) {
         return invalid("シーンのIDとタイトルは必須です。");
       }
@@ -140,6 +166,35 @@ export function applyProjectCommand(
   return { ok: true, project };
 }
 
+function validateCharacter(
+  project: Project,
+  character: Character,
+): CommandError | null {
+  const expressions = new Set<string>();
+  for (const portrait of character.portraits) {
+    if (isBlank(portrait.expression)) {
+      return invalidError("立ち絵の表情名は空にできません。");
+    }
+    if (expressions.has(portrait.expression)) {
+      return invalidError(
+        `キャラクター「${character.name}」の表情「${portrait.expression}」が重複しています。`,
+      );
+    }
+    expressions.add(portrait.expression);
+    if (
+      !project.assets.some(
+        (asset) =>
+          asset.id === portrait.assetId && asset.type === "character",
+      )
+    ) {
+      return invalidError(
+        `表情「${portrait.expression}」の立ち絵アセットが存在しないか、種別が一致しません。`,
+      );
+    }
+  }
+  return null;
+}
+
 function validateScene(project: Project, scene: Scene): CommandError | null {
   if (
     scene.backgroundAssetId &&
@@ -164,8 +219,22 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
     nodeIds.add(node.id);
 
     if (node.type === "dialogue") {
-      if (!project.characters.some((character) => character.id === node.characterId)) {
+      const character = project.characters.find(
+        (candidate) => candidate.id === node.characterId,
+      );
+      if (!character) {
         return invalidError("台詞の話者がProjectに存在しません。");
+      }
+      if (
+        node.expression !== undefined &&
+        (isBlank(node.expression) ||
+          !character.portraits.some(
+            (portrait) => portrait.expression === node.expression,
+          ))
+      ) {
+        return invalidError(
+          `台詞の表情「${node.expression}」が話者「${character.name}」に登録されていません。`,
+        );
       }
       if (
         node.voiceAssetId &&
@@ -258,16 +327,7 @@ function deleteEntity(
   }
 
   if (entityType === "asset") {
-    const referencedByCharacter = project.characters.some((character) =>
-      character.portraits.some((portrait) => portrait.assetId === id),
-    );
-    const referencedByStory = project.story.scenes.some(
-      (scene) =>
-        scene.backgroundAssetId === id ||
-        scene.bgmAssetId === id ||
-        scene.nodes.some((node) => node.type === "dialogue" && node.voiceAssetId === id),
-    );
-    if (referencedByCharacter || referencedByStory) {
+    if (findAssetReferences(project, id).length > 0) {
       return inUse("このアセットはキャラクターまたはシーンから参照されています。");
     }
     return removeById(project.assets, id);

@@ -45,7 +45,6 @@
             "id": "classroom-03",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "やっぱりここにいた。みんな写真を撮りに行ったのに、一樹だけ急にいなくなるんだもん。探す人の身にもなってよね。"
           },
           {
@@ -58,7 +57,6 @@
             "id": "classroom-05",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "そういうところ、昔から変わらないね。大事なものほど遠くから眺めて、なくなりそうになってから慌てて手を伸ばすところ。"
           },
           {
@@ -70,7 +68,6 @@
             "id": "classroom-07",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "serious",
             "text": "ねえ。一樹は、十年前に私たちが交わした約束を覚えてる？　この学校のどこかに隠して、卒業の日に開けようって決めたもの。"
           },
           {
@@ -83,7 +80,6 @@
             "id": "classroom-09",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "それだけ覚えているなら十分。日が沈むまで、あと一時間くらい。最後の放課後に、私たちの忘れ物を一緒に探しに行こう。"
           },
           {
@@ -129,7 +125,6 @@
             "id": "library-02",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "小学生のころ、雨の日はここへ逃げ込んでたよね。一樹は冒険小説ばかり読んで、私は隣で結末を先に言って怒られてた。"
           },
           {
@@ -142,7 +137,6 @@
             "id": "library-04",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "うん。その地図の最後に、星印を付けた場所があった。図書室のいちばん奥、夕方だけ背表紙が金色に光る本のところ。"
           },
           {
@@ -165,7 +159,6 @@
             "id": "library-08",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "serious",
             "text": "『離れても、好きなものを好きだと言える二人でいる』。これ、私が書いた字だ。もう半分の紙は一樹が持っていたはずなんだけど。"
           },
           {
@@ -178,7 +171,6 @@
             "id": "library-10",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "sad",
             "text": "知ってたよ。先生から聞いたんじゃなくて、一樹が遠くの学校のパンフレットを見ていたから。知らないふりをするの、けっこう難しかったんだからね。"
           },
           {
@@ -190,7 +182,6 @@
             "id": "library-12",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "続きは屋上にある。まだ夕日は沈んでないよ。思い出したことも、言えなかったことも、全部持って行こう。今度こそ置いていかないように。"
           },
           {
@@ -235,7 +226,6 @@
             "id": "rooftop-02",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "間に合った。ここから見る夕日は、十年前より少し小さく見えるね。私たちの背が伸びたからかな。それとも町が遠くなったのかな。"
           },
           {
@@ -253,7 +243,6 @@
             "id": "rooftop-05",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "この鍵、ずっと筆箱の奥に入れてた。何の鍵か忘れたふりをしても、捨てることだけはできなかった。今日まで持っていてよかった。"
           },
           {
@@ -271,7 +260,6 @@
             "id": "rooftop-08",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "serious",
             "text": "一樹。町を出ることが嫌なんじゃない。知らない場所へ行く一樹を応援したい。でも、何も言わずに遠くなることだけは、すごく怖かった。"
           },
           {
@@ -289,7 +277,6 @@
             "id": "rooftop-11",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "離れることと、終わることは同じじゃないよ。手紙でも電話でも、たまに帰ってくるでもいい。二人で新しい続け方を決めればいい。"
           },
           {
@@ -302,7 +289,6 @@
             "id": "rooftop-13",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "やっと言ってくれた。私はこの町で美術を学ぶ。いつか一樹が物語を書いたら、最初の一冊は私に絵を描かせて。これは新しい約束ね。"
           },
           {
@@ -347,7 +333,6 @@
             "id": "true-02",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "今度は十年も箱にしまわないでね。うれしいことも、迷っていることも、その日のうちに半分ずつ持つこと。私からの追加条件です。"
           },
           {
@@ -365,7 +350,6 @@
             "id": "true-05",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "それ、私が悪役みたいじゃない。でも絵は描いてあげる。夕方の教室と、古い図書室と、ここから見える桜を、一枚ずつ。"
           },
           {
@@ -377,7 +361,6 @@
             "id": "true-07",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "卒業式が終わったら、駅まで送るよ。さよならは言わない。その代わり、次のページで会おうって言うことにする。"
           },
           {
@@ -417,7 +400,6 @@
             "id": "open-02",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "gentle",
             "text": "うん。それが聞けたなら、今日は十分だよ。昔の私たちがどんな言葉を書いたかより、今の一樹が選んだ言葉の方が大切だから。"
           },
           {
@@ -429,7 +411,6 @@
             "id": "open-04",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "これは預ける。向こうの町で新しい景色を見つけたら、写真を送って。私もこの赤い方に、こっちの春を映しておくから。"
           },
           {
@@ -447,7 +428,6 @@
             "id": "open-07",
             "type": "dialogue",
             "characterId": "character-akari",
-            "expression": "smile",
             "text": "ほら、もう戻らないと先生に閉め出される。最後の放課後だからって、最後まで私に世話を焼かせないでよね。"
           },
           {

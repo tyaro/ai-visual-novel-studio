@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ProjectCommand } from "../domain/commands";
+  import { applyProjectCommand, type ProjectCommand } from "../domain/commands";
   import type { Character, Project } from "../domain/types";
   import {
     normalizedDraftsEqual,
@@ -38,8 +38,37 @@
   $: if (!isNew && selected && selected.id !== loadedId) {
     loadCharacter(selected);
   }
+  $: characterAssets = project.assets.filter(
+    (asset) => asset.type === "character",
+  );
+  $: usedExpressions = [
+    ...new Set(
+      project.story.scenes.flatMap((scene) =>
+        scene.nodes.flatMap((node) =>
+          node.type === "dialogue" &&
+          node.characterId === draft?.id &&
+          node.expression
+            ? [node.expression]
+            : [],
+        ),
+      ),
+    ),
+  ];
+  $: registeredExpressions = new Set(
+    draft?.portraits.map((portrait) => portrait.expression.trim()) ?? [],
+  );
+  $: missingExpressions = usedExpressions.filter(
+    (expression) => !registeredExpressions.has(expression),
+  );
+  $: selectedPortraitAssetIds = new Set(
+    draft?.portraits.map((portrait) => portrait.assetId) ?? [],
+  );
+  $: unusedCharacterAssets = characterAssets.filter(
+    (asset) => !selectedPortraitAssetIds.has(asset.id),
+  );
   $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeCharacter);
-  $: draftCanApply = Boolean(draft?.name.trim());
+  $: draftValidationMessage = validateCharacterDraft(draft, project);
+  $: draftCanApply = draftValidationMessage === "";
   $: onguardchange(
     draft
       ? {
@@ -129,7 +158,79 @@
       name: character.name.trim(),
       summary: character.summary.trim(),
       traits: character.traits.map((trait) => trait.trim()).filter(Boolean),
+      portraits: character.portraits.map((portrait) => ({
+        ...portrait,
+        expression: portrait.expression.trim(),
+      })),
     };
+  }
+
+  function validateCharacterDraft(
+    character: Character | null,
+    currentProject: Project,
+  ): string {
+    if (!character?.name.trim()) return "名前を入力してください。";
+    const result = applyProjectCommand(
+      currentProject,
+      {
+        type: "character.upsert",
+        payload: normalizeCharacter(character),
+      },
+      currentProject.updatedAt,
+    );
+    return result.ok ? "" : result.error.message;
+  }
+
+  function addPortrait(assetId?: string): void {
+    if (!draft) return;
+    const asset =
+      characterAssets.find((candidate) => candidate.id === assetId) ??
+      unusedCharacterAssets[0] ??
+      characterAssets[0];
+    if (!asset) return;
+    draft = {
+      ...draft,
+      portraits: [
+        ...draft.portraits,
+        {
+          expression: nextExpressionName(draft),
+          assetId: asset.id,
+        },
+      ],
+    };
+  }
+
+  function updatePortrait(
+    index: number,
+    patch: Partial<Character["portraits"][number]>,
+  ): void {
+    if (!draft) return;
+    draft = {
+      ...draft,
+      portraits: draft.portraits.map((portrait, candidateIndex) =>
+        candidateIndex === index ? { ...portrait, ...patch } : portrait,
+      ),
+    };
+  }
+
+  function deletePortrait(index: number): void {
+    if (!draft) return;
+    draft = {
+      ...draft,
+      portraits: draft.portraits.filter(
+        (_, candidateIndex) => candidateIndex !== index,
+      ),
+    };
+  }
+
+  function nextExpressionName(character: Character): string {
+    const used = new Set(
+      character.portraits.map((portrait) => portrait.expression.trim()),
+    );
+    if (!used.has("通常")) return "通常";
+    let suffix = 2;
+    while (used.has(`表情 ${suffix}`)) suffix += 1;
+    return `表情 ${suffix}`;
   }
 
   function setTraits(value: string): void {
@@ -190,9 +291,87 @@
         ></textarea>
         <small>読点または改行で区切ります。</small>
       </label>
+      <section class="portrait-editor" aria-label="立ち絵と表情">
+        <div class="portrait-heading">
+          <div>
+            <span>PORTRAITS</span>
+            <strong>立ち絵と表情</strong>
+          </div>
+          <button
+            type="button"
+            onclick={() => addPortrait()}
+            disabled={!characterAssets.length}
+          >＋ 表情を追加</button>
+        </div>
+
+        {#if missingExpressions.length}
+          <div class="portrait-warning">
+            <strong>台詞で使われている不足表情</strong>
+            <span>{missingExpressions.join("、")}</span>
+          </div>
+        {/if}
+
+        <div class="portrait-list">
+          {#each draft.portraits as portrait, index}
+            <div class="portrait-row">
+              <label>
+                表情名
+                <input
+                  value={portrait.expression}
+                  oninput={(event) =>
+                    updatePortrait(index, {
+                      expression: event.currentTarget.value,
+                    })}
+                  placeholder="通常、笑顔、困り顔"
+                />
+              </label>
+              <label>
+                立ち絵Asset
+                <select
+                  value={portrait.assetId}
+                  onchange={(event) =>
+                    updatePortrait(index, {
+                      assetId: event.currentTarget.value,
+                    })}
+                >
+                  {#each characterAssets as asset}
+                    <option value={asset.id}>{asset.name}</option>
+                  {/each}
+                </select>
+              </label>
+              <button
+                class="portrait-delete"
+                type="button"
+                onclick={() => deletePortrait(index)}
+                aria-label={`表情「${portrait.expression}」を削除`}
+              >×</button>
+            </div>
+          {:else}
+            <p class="portrait-empty">
+              {characterAssets.length
+                ? "表情を追加して立ち絵Assetを割り当てます。"
+                : "先に立ち絵Assetを取り込んでください。"}
+            </p>
+          {/each}
+        </div>
+
+        {#if unusedCharacterAssets.length}
+          <div class="unused-assets">
+            <span>この人物では未使用</span>
+            {#each unusedCharacterAssets as asset}
+              <button type="button" onclick={() => addPortrait(asset.id)}>
+                ＋ {asset.name}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </section>
+      {#if draftValidationMessage}
+        <p class="validation-error">{draftValidationMessage}</p>
+      {/if}
       <div class="form-actions">
         <span>{draft.portraits.length} portraits</span>
-        <button class="save" type="button" onclick={saveCharacter} disabled={!draft.name.trim()}>変更を適用</button>
+        <button class="save" type="button" onclick={saveCharacter} disabled={!draftCanApply}>変更を適用</button>
       </div>
     {:else}
       <div class="blank"><span>人</span><strong>登場人物を作りましょう</strong><p>左上の＋から最初のキャラクターを追加できます。</p></div>
@@ -223,6 +402,22 @@
   textarea { resize: vertical; line-height: 1.6; }
   input:focus, select:focus, textarea:focus { border-color: rgba(141,124,255,.6); }
   label small { display: block; margin-top: 5px; color: #656876; font-weight: 400; font-size: 8px; }
+  .portrait-editor { margin: 18px 0 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(10, 11, 16, .32); }
+  .portrait-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 11px; }
+  .portrait-heading span { display: block; color: #777a89; font-size: 8px; font-weight: 700; letter-spacing: .14em; }
+  .portrait-heading strong { display: block; margin-top: 3px; font-size: 11px; }
+  .portrait-heading button, .unused-assets button { min-height: 29px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: #c9c2ff; background: #1d1e28; cursor: pointer; font-size: 8px; }
+  .portrait-heading button:disabled { opacity: .4; cursor: default; }
+  .portrait-warning { display: flex; gap: 7px; align-items: center; margin-bottom: 10px; padding: 8px 9px; border-radius: 7px; color: #e7b08e; background: rgba(196, 112, 63, .1); font-size: 8px; }
+  .portrait-warning strong { flex: 0 0 auto; }
+  .portrait-list { display: grid; gap: 8px; }
+  .portrait-row { display: grid; grid-template-columns: minmax(110px, .8fr) minmax(150px, 1.2fr) 30px; align-items: end; gap: 7px; }
+  .portrait-row label { margin: 0; }
+  .portrait-delete { width: 30px; height: 37px; border: 1px solid rgba(195,81,81,.15); border-radius: 8px; color: #d99595; background: rgba(195,81,81,.08); cursor: pointer; }
+  .portrait-empty { margin: 0; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; color: #6d707e; font-size: 8px; text-align: center; }
+  .unused-assets { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .unused-assets > span { color: #777a89; font-size: 8px; }
+  .validation-error { margin: 0 0 12px; color: #e2a1a1; font-size: 8px; line-height: 1.5; }
   .form-actions { display: flex; align-items: center; justify-content: space-between; padding-top: 3px; color: #686b79; font-size: 8px; }
   button.save, button.danger { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer; font-size: 9px; font-weight: 600; }
   button.save { color: white; background: #7767df; }

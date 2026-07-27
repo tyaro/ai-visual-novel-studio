@@ -9,4 +9,4 @@ M4のWindows配布E2E検証用Projectです。
 - 条件付きルート
 - 2つのEnding
 
-アセットを持たないため、Game Runtimeのフォールバック背景と人物表示だけでも最後まで再生できます。Builderのアセット収集はRust単体テストで画像を含むProjectを別途検証します。
+アセットを持たないため、Dialogueの表情・Voice指定も省略し、Game Runtimeのフォールバック背景と人物表示だけで最後まで再生できます。Builderのアセット収集はRust単体テストで画像を含むProjectを別途検証します。

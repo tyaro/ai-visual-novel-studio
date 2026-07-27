@@ -297,12 +297,12 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
         errors.push("テキスト速度は0以上の有限値である必要があります。".to_string());
     }
 
-    let character_ids = collect_unique_ids(
+    let _character_ids = collect_unique_ids(
         project.characters.iter().map(|item| item.id.as_str()),
         "Character",
         &mut errors,
     );
-    let asset_ids = collect_unique_ids(
+    let _asset_ids = collect_unique_ids(
         project.assets.iter().map(|item| item.id.as_str()),
         "Asset",
         &mut errors,
@@ -326,13 +326,26 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
 
     for character in &project.characters {
         required(&character.name, "Character.name", &mut errors);
+        let mut expressions = HashSet::new();
         for portrait in &character.portraits {
-            if !asset_ids.contains(portrait.asset_id.as_str()) {
+            let expression = portrait.expression.trim();
+            if expression.is_empty() {
                 errors.push(format!(
-                    "Character '{}' の立ち絵Asset '{}' が存在しません。",
-                    character.id, portrait.asset_id
+                    "Character '{}' の立ち絵表情名は必須です。",
+                    character.id
+                ));
+            } else if !expressions.insert(expression) {
+                errors.push(format!(
+                    "Character '{}' の立ち絵表情 '{}' が重複しています。",
+                    character.id, expression
                 ));
             }
+            validate_asset_reference(
+                project,
+                &portrait.asset_id,
+                AssetType::Character,
+                &mut errors,
+            );
         }
     }
 
@@ -398,11 +411,34 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
             match node {
                 StoryNode::Dialogue {
                     character_id,
+                    expression,
                     voice_asset_id,
                     ..
                 } => {
-                    if !character_ids.contains(character_id.as_str()) {
-                        errors.push(format!("Character '{character_id}' が存在しません。"));
+                    match project
+                        .characters
+                        .iter()
+                        .find(|character| character.id == *character_id)
+                    {
+                        Some(character) => {
+                            if let Some(expression) = expression {
+                                let expression = expression.trim();
+                                if expression.is_empty()
+                                    || !character
+                                        .portraits
+                                        .iter()
+                                        .any(|portrait| portrait.expression.trim() == expression)
+                                {
+                                    errors.push(format!(
+                                        "Character '{}' に表情 '{}' が登録されていません。",
+                                        character_id, expression
+                                    ));
+                                }
+                            }
+                        }
+                        None => {
+                            errors.push(format!("Character '{character_id}' が存在しません。"));
+                        }
                     }
                     if let Some(asset_id) = voice_asset_id {
                         validate_asset_reference(project, asset_id, AssetType::Voice, &mut errors);
@@ -543,6 +579,82 @@ mod tests {
             duration_ms: None,
         });
         assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_portrait_expressions() {
+        let mut project = Project::blank("テスト作品");
+        project.assets.push(character_asset("asset-smile"));
+        project.characters.push(Character {
+            id: "character-1".to_string(),
+            name: "あかり".to_string(),
+            role: CharacterRole::Heroine,
+            summary: String::new(),
+            traits: Vec::new(),
+            portraits: vec![
+                CharacterPortrait {
+                    expression: "smile".to_string(),
+                    asset_id: "asset-smile".to_string(),
+                },
+                CharacterPortrait {
+                    expression: " smile ".to_string(),
+                    asset_id: "asset-smile".to_string(),
+                },
+            ],
+        });
+
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn validates_dialogue_expression_against_character_portraits() {
+        let mut project = Project::blank("テスト作品");
+        project.assets.push(character_asset("asset-smile"));
+        project.characters.push(Character {
+            id: "character-1".to_string(),
+            name: "あかり".to_string(),
+            role: CharacterRole::Heroine,
+            summary: String::new(),
+            traits: Vec::new(),
+            portraits: vec![CharacterPortrait {
+                expression: "smile".to_string(),
+                asset_id: "asset-smile".to_string(),
+            }],
+        });
+        project.story.start_scene_id = Some("scene-1".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-1".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![StoryNode::Dialogue {
+                id: "node-1".to_string(),
+                character_id: "character-1".to_string(),
+                text: "こんにちは".to_string(),
+                expression: Some("smile".to_string()),
+                voice_asset_id: None,
+            }],
+        });
+
+        assert!(validate_project(&project).is_ok());
+        if let StoryNode::Dialogue { expression, .. } = &mut project.story.scenes[0].nodes[0] {
+            *expression = Some("angry".to_string());
+        }
+        assert!(validate_project(&project).is_err());
+    }
+
+    fn character_asset(id: &str) -> Asset {
+        Asset {
+            id: id.to_string(),
+            asset_type: AssetType::Character,
+            name: "立ち絵".to_string(),
+            relative_path: format!("assets/characters/{id}.png"),
+            thumbnail_relative_path: None,
+            media_type: Some("image/png".to_string()),
+            width: Some(960),
+            height: Some(1440),
+            duration_ms: None,
+        }
     }
 
     #[test]
