@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-MVPのM4「配布」、M5「Windowsエディターリリース」、M6「Windowsリリース完全性・署名準備」まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
+M0〜M10まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
 
 ## できること
 
@@ -22,6 +22,10 @@ MVPのM4「配布」、M5「Windowsエディターリリース」、M6「Windows
 - AI変更をEntity単位の差分で確認し、明示適用または破棄する
 - 適用したAI変更をUndoする
 - 設定矛盾、到達不能シーン、不足アセット、未使用変数を検査する
+- 世界観、場所、組織、用語、アイテム、出来事をProject別の設定資料庫で管理する
+- 人物の目的・秘密・口調と、シーンの場所・伏線・登場人物を制作専用データとして整理する
+- 設定資料を本文・タグで検索し、場所を使うシーンを逆引きする
+- 制作ガイドとAI相談を切り替え、外部AI障害時も固定フローへ引き継ぐ
 - OpenAI APIキーをWindows資格情報マネージャーへ安全に保存する
 - 保存済みProjectと登録アセットをWindows向け作品フォルダへ収集する
 - 編集UIを含まないゲームモードで、背景、立ち絵、BGM、Voice、分岐、Endingを再生する
@@ -106,6 +110,9 @@ my-novel/
 ├─ .runtime/
 │  └─ saves/
 │     └─ quick.json
+├─ .studio/
+│  ├─ chat-history.json
+│  └─ story-bible.json
 └─ assets/
    ├─ .thumbnails/
    ├─ backgrounds/
@@ -124,5 +131,7 @@ my-novel/
 - [Windows配布設計 v0.1](docs/design/05-windows-distribution-v0.1.md)
 - [Windowsエディター配布設計 v0.1](docs/design/06-windows-editor-release-v0.1.md)
 - [Windowsリリース完全性・署名準備設計 v0.1](docs/design/07-windows-release-integrity-v0.1.md)
+- [M10 設定資料庫・Story Bible設計 v0.1](docs/design/11-story-bible-v0.1.md)
+- [機能面強化計画 v0.1](docs/plans/feature-enhancement-plan-v0.1.md)
 - [Windowsエディターのリリース手順](docs/releases/windows.md)
 - [MVPロードマップ](docs/roadmap.md)

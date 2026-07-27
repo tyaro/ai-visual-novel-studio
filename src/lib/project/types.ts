@@ -1,4 +1,9 @@
 import type { ChatMessage } from "../ai/types";
+import type {
+  SaveStoryBibleRequest,
+  StoryBibleRequest,
+  StudioStoryBible,
+} from "../bible/types";
 import type { Asset, AssetType, Project, RuntimeState } from "../domain/types";
 
 export interface RecoveryInfo {
@@ -91,6 +96,8 @@ export interface ProjectGateway {
   loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]>;
   saveChatHistory(request: SaveChatHistoryRequest): Promise<void>;
   clearChatHistory(request: ChatHistoryRequest): Promise<void>;
+  loadStoryBible(request: StoryBibleRequest, project: Project): Promise<StudioStoryBible>;
+  saveStoryBible(request: SaveStoryBibleRequest, project: Project): Promise<StudioStoryBible>;
   buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt>;
 }
 

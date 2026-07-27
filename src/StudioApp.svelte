@@ -10,6 +10,7 @@
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
+  import StoryBibleEditor from "./lib/components/StoryBibleEditor.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
   import {
     buildAiConversationContext,
@@ -32,6 +33,15 @@
     type ChatMessage,
     type GenerateAiProposalRequest,
   } from "./lib/ai/types";
+  import {
+    applyStoryBibleCommand,
+    createEmptyStoryBible,
+    reconcileStoryBible,
+  } from "./lib/bible/story-bible";
+  import type {
+    StoryBibleCommand,
+    StudioStoryBible,
+  } from "./lib/bible/types";
   import { applyProjectCommand, type ProjectCommand } from "./lib/domain/commands";
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
@@ -67,6 +77,10 @@
   let notificationKind: "success" | "error" = "success";
   let notificationTimer: ReturnType<typeof setTimeout> | undefined;
   let thumbnails: Record<string, string> = {};
+  let storyBible: StudioStoryBible = createEmptyStoryBible(project.id);
+  let storyBibleBusy = false;
+  let storyBiblePendingSaves = 0;
+  let storyBibleSaveChain: Promise<void> = Promise.resolve();
 
   let showNewProject = false;
   let newProjectTitle = "新しい物語";
@@ -96,7 +110,7 @@
   let credentialRegistered = false;
   let inspectorVisible = false;
   let inspectionRevision = 0;
-  let editorMode: "chat" | "characters" | "story" | "variables" = "chat";
+  let editorMode: "chat" | "bible" | "characters" | "story" | "variables" = "chat";
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
   let messages: ChatMessage[] = [createConversationGreeting()];
@@ -273,7 +287,9 @@
     if (!session) return;
     busyAction = "recover";
     try {
-      project = await gateway.recoverProject(session.rootPath);
+      const recovered = await gateway.recoverProject(session.rootPath);
+      project = recovered;
+      await restoreStoryBible({ ...session, project: recovered });
       if (pendingProposalMessageId) {
         settlePendingProposal("変更案 · Project復旧により破棄");
       }
@@ -295,6 +311,7 @@
     try {
       await gateway.discardRecovery(session.rootPath);
       session = { ...session, recovery: undefined };
+      queueStoryBibleSave(session, project, storyBible);
       notify("復旧データを破棄しました。", "success");
     } catch (error) {
       notify(normalizeProjectError(error).message, "error");
@@ -687,12 +704,27 @@
     markProjectDirty(result.project);
   }
 
+  function handleStoryBibleCommand(command: StoryBibleCommand): void {
+    const result = applyStoryBibleCommand(storyBible, command, project);
+    if (!result.ok) {
+      notify(result.error.message, "error");
+      return;
+    }
+    storyBible = result.bible;
+    if (session) queueStoryBibleSave(session, project, storyBible);
+  }
+
   function markProjectDirty(nextProject: Project, preserveAiHistory = false): void {
     if (!preserveAiHistory) {
       if (pendingProposalMessageId) settlePendingProposal("変更案 · Project編集により破棄");
       clearAiTransientState();
     }
     project = nextProject;
+    const reconciledBible = reconcileStoryBible(storyBible, nextProject);
+    if (JSON.stringify(reconciledBible) !== JSON.stringify(storyBible)) {
+      storyBible = reconciledBible;
+      if (session) queueStoryBibleSave(session, nextProject, storyBible);
+    }
     isDirty = true;
     scheduleAutosave();
   }
@@ -729,7 +761,65 @@
     autosaveState = "idle";
     lastAutosavedAt = "";
     thumbnails = {};
-    await Promise.all([refreshThumbnails(nextSession), restoreChatHistory(nextSession)]);
+    storyBible = createEmptyStoryBible(nextSession.project.id);
+    await Promise.all([
+      refreshThumbnails(nextSession),
+      restoreChatHistory(nextSession),
+      restoreStoryBible(nextSession),
+    ]);
+  }
+
+  async function restoreStoryBible(nextSession: ProjectSession): Promise<void> {
+    try {
+      const restored = await gateway.loadStoryBible(
+        {
+          rootPath: nextSession.rootPath,
+          projectId: nextSession.project.id,
+        },
+        nextSession.project,
+      );
+      if (
+        session?.rootPath === nextSession.rootPath &&
+        project.id === nextSession.project.id
+      ) {
+        storyBible = restored;
+      }
+    } catch (error) {
+      if (session?.rootPath === nextSession.rootPath) {
+        storyBible = createEmptyStoryBible(nextSession.project.id);
+      }
+      notify(`設定資料を復元できませんでした。${normalizeProjectError(error).message}`, "error");
+    }
+  }
+
+  function queueStoryBibleSave(
+    targetSession: ProjectSession,
+    targetProject: Project,
+    nextBible: StudioStoryBible,
+  ): void {
+    const snapshot = structuredClone(nextBible);
+    const projectSnapshot = structuredClone(targetProject);
+    storyBiblePendingSaves += 1;
+    storyBibleBusy = true;
+    storyBibleSaveChain = storyBibleSaveChain
+      .catch(() => undefined)
+      .then(async () => {
+        await gateway.saveStoryBible(
+          {
+            rootPath: targetSession.rootPath,
+            projectId: targetSession.project.id,
+            bible: snapshot,
+          },
+          projectSnapshot,
+        );
+      })
+      .catch((error) => {
+        notify(`設定資料を保存できませんでした。${normalizeProjectError(error).message}`, "error");
+      })
+      .finally(() => {
+        storyBiblePendingSaves = Math.max(0, storyBiblePendingSaves - 1);
+        storyBibleBusy = storyBiblePendingSaves > 0;
+      });
   }
 
   async function restoreChatHistory(nextSession: ProjectSession): Promise<void> {
@@ -998,6 +1088,7 @@
     <section class="panel creation-panel" aria-label="制作エディター">
       <nav class="studio-mode-tabs" aria-label="制作モード">
         <button class:active={editorMode === "chat"} type="button" onclick={() => (editorMode = "chat")}><span>✦</span>制作アシスト</button>
+        <button class:active={editorMode === "bible"} type="button" onclick={() => (editorMode = "bible")}><span>▤</span>設定資料</button>
         <button class:active={editorMode === "characters"} type="button" onclick={() => (editorMode = "characters")}><span>人</span>キャラクター</button>
         <button class:active={editorMode === "story"} type="button" onclick={() => (editorMode = "story")}><span>◇</span>ストーリー</button>
         <button class:active={editorMode === "variables"} type="button" onclick={() => (editorMode = "variables")}><span>⌘</span>変数</button>
@@ -1153,6 +1244,13 @@
               </div>
             </div>
           </div>
+        {:else if editorMode === "bible"}
+          <StoryBibleEditor
+            {project}
+            bible={storyBible}
+            busy={storyBibleBusy}
+            oncommand={handleStoryBibleCommand}
+          />
         {:else if editorMode === "characters"}
           <CharacterEditor {project} oncommand={handleProjectCommand} />
         {:else if editorMode === "story"}

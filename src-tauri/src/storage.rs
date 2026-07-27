@@ -21,10 +21,21 @@ const PROJECT_FILE_NAME: &str = "project.json";
 const AUTOSAVE_RELATIVE_PATH: &str = ".autosave/project.autosave.json";
 const CHAT_HISTORY_RELATIVE_PATH: &str = ".studio/chat-history.json";
 const CHAT_HISTORY_VERSION: u32 = 1;
+const STORY_BIBLE_RELATIVE_PATH: &str = ".studio/story-bible.json";
+const STORY_BIBLE_VERSION: u32 = 1;
 const MAX_CHAT_MESSAGES: usize = 200;
 const MAX_CHAT_MESSAGE_CHARS: usize = 8_000;
 const MAX_CHAT_LABEL_CHARS: usize = 200;
 const MAX_CHAT_HISTORY_BYTES: u64 = 512 * 1024;
+const MAX_STORY_BIBLE_ENTRIES: usize = 500;
+const MAX_STORY_BIBLE_CHARACTER_NOTES: usize = 500;
+const MAX_STORY_BIBLE_SCENE_NOTES: usize = 2_000;
+const MAX_STORY_BIBLE_NAME_CHARS: usize = 120;
+const MAX_STORY_BIBLE_SHORT_TEXT_CHARS: usize = 1_000;
+const MAX_STORY_BIBLE_LONG_TEXT_CHARS: usize = 20_000;
+const MAX_STORY_BIBLE_TAGS: usize = 20;
+const MAX_STORY_BIBLE_TAG_CHARS: usize = 40;
+const MAX_STORY_BIBLE_BYTES: u64 = 4 * 1024 * 1024;
 const RUNTIME_SAVE_VERSION: u32 = 1;
 const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 250 * 1024 * 1024;
@@ -146,6 +157,83 @@ struct ChatHistoryEnvelope {
     project_id: String,
     updated_at: String,
     messages: Vec<ChatMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryBibleRequest {
+    pub root_path: String,
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveStoryBibleRequest {
+    pub root_path: String,
+    pub project_id: String,
+    pub bible: StudioStoryBible,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioStoryBible {
+    pub version: u32,
+    pub project_id: String,
+    pub updated_at: String,
+    pub entries: Vec<StoryBibleEntry>,
+    pub character_notes: Vec<CharacterBibleNote>,
+    pub scene_notes: Vec<SceneBibleNote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryBibleEntry {
+    pub id: String,
+    pub category: StoryBibleEntryCategory,
+    pub name: String,
+    pub summary: String,
+    pub details: String,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_entry_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoryBibleEntryCategory {
+    World,
+    Location,
+    Organization,
+    Term,
+    Item,
+    Event,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterBibleNote {
+    pub character_id: String,
+    pub background: String,
+    pub goal: String,
+    pub secret: String,
+    pub speech_style: String,
+    pub arc: String,
+    pub relationship_notes: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneBibleNote {
+    pub scene_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_entry_id: Option<String>,
+    pub time_of_day: String,
+    pub purpose: String,
+    pub foreshadowing: String,
+    pub notes: String,
+    pub character_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -553,6 +641,285 @@ pub fn clear_chat_history(request: ChatHistoryRequest) -> CommandResult<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(CommandError::io("AI会話履歴を削除できません", error)),
     }
+}
+
+pub fn load_story_bible(request: StoryBibleRequest) -> CommandResult<StudioStoryBible> {
+    let root = story_bible_project_root(&request)?;
+    let path = root.join(STORY_BIBLE_RELATIVE_PATH);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(empty_story_bible(request.project_id));
+        }
+        Err(error) => return Err(CommandError::io("設定資料の情報を読み取れません", error)),
+    };
+    if metadata.len() > MAX_STORY_BIBLE_BYTES {
+        return Err(CommandError::new(
+            "STORY_BIBLE_TOO_LARGE",
+            "設定資料が4 MiBの上限を超えています。",
+        ));
+    }
+    let bytes =
+        fs::read(&path).map_err(|error| CommandError::io("設定資料を読み込めません", error))?;
+    let bible: StudioStoryBible = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "STORY_BIBLE_JSON",
+            format!("設定資料の形式が不正です: {error}"),
+        )
+    })?;
+    if bible.version != STORY_BIBLE_VERSION {
+        return Err(CommandError::new(
+            "STORY_BIBLE_VERSION",
+            format!("Story Bible version {} は未対応です。", bible.version),
+        ));
+    }
+    if bible.project_id != request.project_id {
+        return Err(CommandError::new(
+            "STORY_BIBLE_PROJECT_MISMATCH",
+            "設定資料は別のProjectのデータです。",
+        ));
+    }
+    validate_story_bible(&bible)?;
+    Ok(bible)
+}
+
+pub fn save_story_bible(request: SaveStoryBibleRequest) -> CommandResult<StudioStoryBible> {
+    let root = story_bible_project_root(&StoryBibleRequest {
+        root_path: request.root_path,
+        project_id: request.project_id.clone(),
+    })?;
+    if request.bible.project_id != request.project_id {
+        return Err(CommandError::new(
+            "STORY_BIBLE_PROJECT_MISMATCH",
+            "設定資料のProject IDが一致しません。",
+        ));
+    }
+    let mut bible = request.bible;
+    bible.updated_at = Utc::now().to_rfc3339();
+    validate_story_bible(&bible)?;
+    let mut bytes = serde_json::to_vec_pretty(&bible).map_err(|error| {
+        CommandError::new(
+            "STORY_BIBLE_JSON",
+            format!("設定資料を生成できません: {error}"),
+        )
+    })?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_STORY_BIBLE_BYTES {
+        return Err(CommandError::new(
+            "STORY_BIBLE_TOO_LARGE",
+            "設定資料が4 MiBの上限を超えています。",
+        ));
+    }
+    atomic_write_bytes(&root.join(STORY_BIBLE_RELATIVE_PATH), &bytes)?;
+    Ok(bible)
+}
+
+fn empty_story_bible(project_id: String) -> StudioStoryBible {
+    StudioStoryBible {
+        version: STORY_BIBLE_VERSION,
+        project_id,
+        updated_at: Utc::now().to_rfc3339(),
+        entries: Vec::new(),
+        character_notes: Vec::new(),
+        scene_notes: Vec::new(),
+    }
+}
+
+fn story_bible_project_root(request: &StoryBibleRequest) -> CommandResult<PathBuf> {
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    if project.id != request.project_id {
+        return Err(CommandError::new(
+            "STORY_BIBLE_PROJECT_MISMATCH",
+            "設定資料のProject IDが一致しません。",
+        ));
+    }
+    Ok(root)
+}
+
+fn validate_story_bible(bible: &StudioStoryBible) -> CommandResult<()> {
+    if bible.version != STORY_BIBLE_VERSION {
+        return Err(CommandError::new(
+            "STORY_BIBLE_VERSION",
+            format!("Story Bible version {} は未対応です。", bible.version),
+        ));
+    }
+    if bible.project_id.trim().is_empty()
+        || DateTime::parse_from_rfc3339(&bible.updated_at).is_err()
+    {
+        return Err(CommandError::new(
+            "STORY_BIBLE_VALUE",
+            "設定資料のProject IDまたは更新日時が不正です。",
+        ));
+    }
+    if bible.entries.len() > MAX_STORY_BIBLE_ENTRIES
+        || bible.character_notes.len() > MAX_STORY_BIBLE_CHARACTER_NOTES
+        || bible.scene_notes.len() > MAX_STORY_BIBLE_SCENE_NOTES
+    {
+        return Err(CommandError::new(
+            "STORY_BIBLE_LIMIT",
+            "設定資料の登録件数が上限を超えています。",
+        ));
+    }
+
+    let mut entry_ids = std::collections::HashSet::new();
+    for entry in &bible.entries {
+        if entry.id.trim().is_empty()
+            || !entry_ids.insert(entry.id.as_str())
+            || entry.name.trim().is_empty()
+            || entry.name.chars().count() > MAX_STORY_BIBLE_NAME_CHARS
+            || entry.summary.chars().count() > MAX_STORY_BIBLE_SHORT_TEXT_CHARS
+            || entry.details.chars().count() > MAX_STORY_BIBLE_LONG_TEXT_CHARS
+        {
+            return Err(CommandError::new(
+                "STORY_BIBLE_ENTRY",
+                "設定資料のID、名前、または本文が不正です。",
+            ));
+        }
+        validate_story_bible_tags(&entry.tags)?;
+    }
+    let entries_by_id = bible
+        .entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect::<std::collections::HashMap<_, _>>();
+    for entry in &bible.entries {
+        if let Some(parent_id) = entry.parent_entry_id.as_deref() {
+            let parent = entries_by_id.get(parent_id);
+            if entry.category != StoryBibleEntryCategory::Location
+                || parent.is_none_or(|value| {
+                    value.category != StoryBibleEntryCategory::Location || value.id == entry.id
+                })
+            {
+                return Err(CommandError::new(
+                    "STORY_BIBLE_REFERENCE",
+                    "場所の親場所参照が不正です。",
+                ));
+            }
+        }
+    }
+    if story_bible_has_parent_cycle(&bible.entries) {
+        return Err(CommandError::new(
+            "STORY_BIBLE_REFERENCE",
+            "場所の親子関係が循環しています。",
+        ));
+    }
+
+    let mut character_note_ids = std::collections::HashSet::new();
+    for note in &bible.character_notes {
+        if note.character_id.trim().is_empty()
+            || !character_note_ids.insert(note.character_id.as_str())
+        {
+            return Err(CommandError::new(
+                "STORY_BIBLE_CHARACTER_NOTE",
+                "人物補足のCharacter IDは必須で、重複できません。",
+            ));
+        }
+        for value in [
+            &note.background,
+            &note.goal,
+            &note.secret,
+            &note.speech_style,
+            &note.arc,
+            &note.relationship_notes,
+        ] {
+            if value.chars().count() > MAX_STORY_BIBLE_LONG_TEXT_CHARS {
+                return Err(CommandError::new(
+                    "STORY_BIBLE_CHARACTER_NOTE",
+                    "人物補足は各項目20,000文字以内で指定してください。",
+                ));
+            }
+        }
+        validate_story_bible_tags(&note.tags)?;
+    }
+
+    let location_ids = bible
+        .entries
+        .iter()
+        .filter(|entry| entry.category == StoryBibleEntryCategory::Location)
+        .map(|entry| entry.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let mut scene_note_ids = std::collections::HashSet::new();
+    for note in &bible.scene_notes {
+        if note.scene_id.trim().is_empty() || !scene_note_ids.insert(note.scene_id.as_str()) {
+            return Err(CommandError::new(
+                "STORY_BIBLE_SCENE_NOTE",
+                "シーン補足のScene IDは必須で、重複できません。",
+            ));
+        }
+        if note
+            .location_entry_id
+            .as_deref()
+            .is_some_and(|id| !location_ids.contains(id))
+        {
+            return Err(CommandError::new(
+                "STORY_BIBLE_REFERENCE",
+                "シーン補足の場所参照が不正です。",
+            ));
+        }
+        if note.time_of_day.chars().count() > MAX_STORY_BIBLE_SHORT_TEXT_CHARS
+            || [&note.purpose, &note.foreshadowing, &note.notes]
+                .iter()
+                .any(|value| value.chars().count() > MAX_STORY_BIBLE_LONG_TEXT_CHARS)
+        {
+            return Err(CommandError::new(
+                "STORY_BIBLE_SCENE_NOTE",
+                "シーン補足の本文が上限を超えています。",
+            ));
+        }
+        let unique_character_ids = note
+            .character_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>();
+        if unique_character_ids.len() != note.character_ids.len()
+            || note.character_ids.iter().any(|id| id.trim().is_empty())
+        {
+            return Err(CommandError::new(
+                "STORY_BIBLE_REFERENCE",
+                "シーン補足の登場人物参照が不正です。",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_story_bible_tags(tags: &[String]) -> CommandResult<()> {
+    let unique = tags.iter().collect::<std::collections::HashSet<_>>();
+    if tags.len() > MAX_STORY_BIBLE_TAGS
+        || unique.len() != tags.len()
+        || tags
+            .iter()
+            .any(|tag| tag.trim().is_empty() || tag.chars().count() > MAX_STORY_BIBLE_TAG_CHARS)
+    {
+        return Err(CommandError::new(
+            "STORY_BIBLE_TAG",
+            "タグは重複なしで20件、各40文字以内で指定してください。",
+        ));
+    }
+    Ok(())
+}
+
+fn story_bible_has_parent_cycle(entries: &[StoryBibleEntry]) -> bool {
+    let parents = entries
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .parent_entry_id
+                .as_deref()
+                .map(|parent_id| (entry.id.as_str(), parent_id))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    entries.iter().any(|entry| {
+        let mut visited = std::collections::HashSet::new();
+        let mut current = Some(entry.id.as_str());
+        while let Some(id) = current {
+            if !visited.insert(id) {
+                return true;
+            }
+            current = parents.get(id).copied();
+        }
+        false
+    })
 }
 
 fn chat_project_root(request: &ChatHistoryRequest) -> CommandResult<PathBuf> {
@@ -1285,6 +1652,82 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(size_error.code, "CHAT_HISTORY_TOO_LARGE");
+    }
+
+    #[test]
+    fn saves_and_loads_story_bible() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Story Bible Test".to_string(),
+        })
+        .unwrap();
+        let request = StoryBibleRequest {
+            root_path: created.root_path.clone(),
+            project_id: created.project.id.clone(),
+        };
+
+        fs::remove_dir_all(Path::new(&request.root_path).join(".studio")).unwrap();
+        let empty = load_story_bible(request.clone()).unwrap();
+        assert_eq!(empty.project_id, request.project_id);
+        assert!(empty.entries.is_empty());
+
+        let mut bible = empty;
+        bible.entries.push(StoryBibleEntry {
+            id: "location-library".to_string(),
+            category: StoryBibleEntryCategory::Location,
+            name: "旧図書館".to_string(),
+            summary: "放課後の重要な舞台".to_string(),
+            details: "北棟の端にある使われていない図書館。".to_string(),
+            tags: vec!["学園".to_string(), "秘密".to_string()],
+            parent_entry_id: None,
+        });
+        let saved = save_story_bible(SaveStoryBibleRequest {
+            root_path: request.root_path.clone(),
+            project_id: request.project_id.clone(),
+            bible,
+        })
+        .unwrap();
+        assert_eq!(saved.entries[0].name, "旧図書館");
+        assert_eq!(load_story_bible(request.clone()).unwrap(), saved);
+        assert!(Path::new(&request.root_path)
+            .join(STORY_BIBLE_RELATIVE_PATH)
+            .is_file());
+    }
+
+    #[test]
+    fn rejects_story_bible_project_mismatch_and_invalid_references() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Story Bible Validation Test".to_string(),
+        })
+        .unwrap();
+        let mismatch = load_story_bible(StoryBibleRequest {
+            root_path: created.root_path.clone(),
+            project_id: "another-project".to_string(),
+        })
+        .unwrap_err();
+        assert_eq!(mismatch.code, "STORY_BIBLE_PROJECT_MISMATCH");
+
+        let project_id = created.project.id;
+        let mut bible = empty_story_bible(project_id.clone());
+        bible.entries.push(StoryBibleEntry {
+            id: "location-room".to_string(),
+            category: StoryBibleEntryCategory::Location,
+            name: "部屋".to_string(),
+            summary: String::new(),
+            details: String::new(),
+            tags: Vec::new(),
+            parent_entry_id: Some("missing-location".to_string()),
+        });
+        let invalid = save_story_bible(SaveStoryBibleRequest {
+            root_path: created.root_path,
+            project_id,
+            bible,
+        })
+        .unwrap_err();
+        assert_eq!(invalid.code, "STORY_BIBLE_REFERENCE");
     }
 
     #[test]

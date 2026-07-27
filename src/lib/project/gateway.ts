@@ -6,6 +6,16 @@ import {
   CHAT_MESSAGE_LABEL_MAX_CHARS,
 } from "../ai/conversation";
 import type { ChatMessage } from "../ai/types";
+import {
+  assertStoryBible,
+  createEmptyStoryBible,
+  reconcileStoryBible,
+} from "../bible/story-bible";
+import type {
+  SaveStoryBibleRequest,
+  StoryBibleRequest,
+  StudioStoryBible,
+} from "../bible/types";
 import { assertProject } from "../domain/schema";
 import { createBlankProject } from "../domain/project";
 import type { Project, RuntimeState, VariableValue } from "../domain/types";
@@ -88,6 +98,26 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async clearChatHistory(request: ChatHistoryRequest): Promise<void> {
     await invoke("clear_chat_history", { request });
+  }
+
+  async loadStoryBible(
+    request: StoryBibleRequest,
+    project: Project,
+  ): Promise<StudioStoryBible> {
+    return reconcileStoryBible(
+      assertStoryBible(await invoke("load_story_bible", { request })),
+      project,
+    );
+  }
+
+  async saveStoryBible(
+    request: SaveStoryBibleRequest,
+    project: Project,
+  ): Promise<StudioStoryBible> {
+    return assertStoryBible(
+      await invoke("save_story_bible", { request }),
+      project,
+    );
   }
 
   async buildWindowsGame(request: BuildWindowsGameRequest): Promise<BuildReceipt> {
@@ -192,6 +222,27 @@ export class BrowserProjectGateway implements ProjectGateway {
     this.records.delete(chatHistoryKey(request.rootPath));
   }
 
+  async loadStoryBible(
+    request: StoryBibleRequest,
+    project: Project,
+  ): Promise<StudioStoryBible> {
+    this.assertProjectId(request);
+    const raw = this.records.get(storyBibleKey(request.rootPath));
+    return raw
+      ? reconcileStoryBible(assertStoryBible(JSON.parse(raw)), project)
+      : createEmptyStoryBible(project.id);
+  }
+
+  async saveStoryBible(
+    request: SaveStoryBibleRequest,
+    project: Project,
+  ): Promise<StudioStoryBible> {
+    this.assertProjectId(request);
+    const bible = assertStoryBible(request.bible, project);
+    this.records.set(storyBibleKey(request.rootPath), JSON.stringify(bible));
+    return structuredClone(bible);
+  }
+
   async buildWindowsGame(_request: BuildWindowsGameRequest): Promise<BuildReceipt> {
     throw operationError("TAURI_REQUIRED", "Windows向けBuildはデスクトップアプリで利用できます。");
   }
@@ -249,6 +300,10 @@ function runtimeKey(rootPath: string, slot: string): string {
 
 function chatHistoryKey(rootPath: string): string {
   return `${rootPath}::chat-history`;
+}
+
+function storyBibleKey(rootPath: string): string {
+  return `${rootPath}::story-bible`;
 }
 
 function slug(value: string): string {

@@ -13,7 +13,8 @@ use runtime::{GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest,
 use storage::{
     AutosaveReceipt, ChatHistoryRequest, ChatMessage, CreateProjectRequest, ImportAssetRequest,
     ImportedAsset, ProjectSession, RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest,
-    SaveChatHistoryRequest, SaveProjectRequest,
+    SaveChatHistoryRequest, SaveProjectRequest, SaveStoryBibleRequest, StoryBibleRequest,
+    StudioStoryBible,
 };
 
 async fn run_blocking<T, F>(operation: F) -> CommandResult<T>
@@ -97,6 +98,16 @@ async fn clear_chat_history(request: ChatHistoryRequest) -> CommandResult<()> {
 }
 
 #[tauri::command]
+async fn load_story_bible(request: StoryBibleRequest) -> CommandResult<StudioStoryBible> {
+    run_blocking(move || storage::load_story_bible(request)).await
+}
+
+#[tauri::command]
+async fn save_story_bible(request: SaveStoryBibleRequest) -> CommandResult<StudioStoryBible> {
+    run_blocking(move || storage::save_story_bible(request)).await
+}
+
+#[tauri::command]
 async fn build_windows_game(request: BuildWindowsGameRequest) -> CommandResult<BuildReceipt> {
     run_blocking(move || builder::build_windows_game(request)).await
 }
@@ -169,6 +180,8 @@ pub fn run() {
             load_chat_history,
             save_chat_history,
             clear_chat_history,
+            load_story_bible,
+            save_story_bible,
             build_windows_game,
             get_launch_context,
             load_game_asset,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createEmptyStoryBible } from "../bible/story-bible";
 import { BrowserProjectGateway } from "./gateway";
 
 describe("BrowserProjectGateway", () => {
@@ -156,6 +157,130 @@ describe("BrowserProjectGateway", () => {
         })),
       }),
     ).rejects.toMatchObject({ code: "INVALID_CHAT_HISTORY" });
+  });
+
+  it("saves an isolated Story Bible and returns an empty one for a new Project", async () => {
+    const gateway = new BrowserProjectGateway();
+    const first = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "設定資料A",
+    });
+    const second = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "設定資料B",
+    });
+    const empty = await gateway.loadStoryBible(
+      { rootPath: first.rootPath, projectId: first.project.id },
+      first.project,
+    );
+    expect(empty.entries).toEqual([]);
+
+    const bible = createEmptyStoryBible(first.project.id, "2026-07-27T00:00:00Z");
+    bible.entries.push({
+      id: "world-rule",
+      category: "world",
+      name: "星の契約",
+      summary: "世界のルール",
+      details: "",
+      tags: ["魔法"],
+    });
+    await gateway.saveStoryBible(
+      {
+        rootPath: first.rootPath,
+        projectId: first.project.id,
+        bible,
+      },
+      first.project,
+    );
+
+    expect(
+      (
+        await gateway.loadStoryBible(
+          { rootPath: first.rootPath, projectId: first.project.id },
+          first.project,
+        )
+      ).entries[0].name,
+    ).toBe("星の契約");
+    expect(
+      (
+        await gateway.loadStoryBible(
+          { rootPath: second.rootPath, projectId: second.project.id },
+          second.project,
+        )
+      ).entries,
+    ).toEqual([]);
+  });
+
+  it("rejects Story Bible data for another Project", async () => {
+    const gateway = new BrowserProjectGateway();
+    const session = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "設定資料",
+    });
+    const bible = createEmptyStoryBible("another-project");
+
+    await expect(
+      gateway.saveStoryBible(
+        {
+          rootPath: session.rootPath,
+          projectId: session.project.id,
+          bible,
+        },
+        session.project,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("reconciles Story Bible notes when Project entities have changed", async () => {
+    const gateway = new BrowserProjectGateway();
+    const session = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "設定資料の整合",
+    });
+    const character = {
+      id: "character-temporary",
+      name: "仮の人物",
+      role: "supporting" as const,
+      summary: "",
+      traits: [],
+      portraits: [],
+    };
+    const projectWithCharacter = {
+      ...session.project,
+      characters: [character],
+    };
+    await gateway.saveProject({
+      rootPath: session.rootPath,
+      project: projectWithCharacter,
+    });
+    const bible = createEmptyStoryBible(session.project.id);
+    bible.characterNotes.push({
+      characterId: character.id,
+      background: "削除前のメモ",
+      goal: "",
+      secret: "",
+      speechStyle: "",
+      arc: "",
+      relationshipNotes: "",
+      tags: [],
+    });
+    await gateway.saveStoryBible(
+      {
+        rootPath: session.rootPath,
+        projectId: session.project.id,
+        bible,
+      },
+      projectWithCharacter,
+    );
+
+    expect(
+      (
+        await gateway.loadStoryBible(
+          { rootPath: session.rootPath, projectId: session.project.id },
+          session.project,
+        )
+      ).characterNotes,
+    ).toEqual([]);
   });
 
   it("keeps Windows packaging behind the native gateway boundary", async () => {
