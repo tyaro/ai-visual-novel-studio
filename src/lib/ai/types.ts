@@ -26,7 +26,7 @@ export interface GenerateAiProposalRequest {
 }
 
 export interface AiProposal {
-  provider: "openai" | "ollama" | "browser-demo";
+  provider: "openai" | "ollama" | "browser-demo" | "guided-workflow";
   model: string;
   summary: string;
   commands: ProjectCommand[];

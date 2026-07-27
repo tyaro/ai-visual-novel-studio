@@ -50,8 +50,8 @@ export function createConversationGreeting(projectTitle?: string): ChatMessage {
   return createChatMessage(
     "assistant",
     projectTitle
-      ? `「${projectTitle}」を一緒に作りましょう。どんな物語にしたいですか？`
-      : "どんな物語を作りたいですか？ 世界観や登場人物を一言から教えてください。",
+      ? `「${projectTitle}」を一緒に作りましょう。定型作業は制作ガイド、自由な相談や創作はAI相談を選んでください。`
+      : "定型作業は制作ガイド、自由な相談や創作はAI相談から始められます。",
   );
 }
 

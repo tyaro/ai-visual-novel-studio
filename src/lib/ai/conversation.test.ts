@@ -4,6 +4,7 @@ import {
   AI_CONVERSATION_MAX_TURNS,
   CHAT_HISTORY_MAX_BYTES,
   buildAiConversationContext,
+  createConversationGreeting,
   trimChatHistory,
 } from "./conversation";
 import type { ChatMessage } from "./types";
@@ -19,6 +20,14 @@ function message(index: number, content = `message-${index}`): ChatMessage {
 }
 
 describe("AI conversation context", () => {
+  it("introduces both deterministic guides and AI consultation", () => {
+    const greeting = createConversationGreeting("ハイブリッド作品");
+
+    expect(greeting.content).toContain("制作ガイド");
+    expect(greeting.content).toContain("AI相談");
+    expect(greeting.content).toContain("ハイブリッド作品");
+  });
+
   it("keeps the latest turns in chronological order without UI metadata", () => {
     const context = buildAiConversationContext(
       Array.from({ length: AI_CONVERSATION_MAX_TURNS + 3 }, (_, index) =>

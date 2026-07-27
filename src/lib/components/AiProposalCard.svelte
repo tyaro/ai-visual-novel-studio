@@ -12,11 +12,11 @@
   } as const;
 </script>
 
-<section class="ai-proposal-card" aria-label="AI変更案">
+<section class="ai-proposal-card" aria-label="変更案">
   <div class="ai-proposal-heading">
     <div>
       <span class="proposal-kicker">REVIEW CHANGES</span>
-      <h3>AIからの変更案</h3>
+      <h3>制作アシストからの変更案</h3>
     </div>
     <span class="proposal-provider">{preview.proposal.provider} · {preview.proposal.model}</span>
   </div>

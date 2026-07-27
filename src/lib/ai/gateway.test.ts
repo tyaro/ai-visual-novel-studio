@@ -41,6 +41,15 @@ describe("BrowserAiGateway", () => {
   it("rejects asset commands and malformed envelopes at the trust boundary", () => {
     expect(() =>
       assertAiProposal({
+        provider: "guided-workflow",
+        model: "spoofed",
+        summary: "外部応答は固定ガイドを名乗れません。",
+        commands: [],
+      }),
+    ).toThrowError();
+
+    expect(() =>
+      assertAiProposal({
         provider: "openai",
         model: "gpt-5.6-sol",
         summary: "架空アセットを追加",
