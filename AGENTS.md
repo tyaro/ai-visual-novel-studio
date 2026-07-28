@@ -15,7 +15,7 @@
 - フロントエンド変更では `pnpm build` が成功する。
 - Rust変更では `cargo check --manifest-path src-tauri/Cargo.toml` が成功する。
 - 永続化・スキーマ変更では `cargo test --manifest-path src-tauri/Cargo.toml` が成功する。
-- `cargo run --manifest-path src-tauri/Cargo.toml --bin generate_project_schema -- schemas/project-v1.schema.json` の後に差分が残らない。
+- `cargo run --manifest-path src-tauri/Cargo.toml --bin generate_project_schema -- schemas/project-v2.schema.json` の後に差分が残らない。
 
 ## ディレクトリ
 

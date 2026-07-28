@@ -74,7 +74,7 @@ function main() {
       "--bin",
       "generate_project_schema",
       "--",
-      "schemas/project-v1.schema.json",
+      "schemas/project-v2.schema.json",
     ],
     { label: "共有Schema再生成" },
   );
@@ -86,7 +86,7 @@ function main() {
       "--quiet",
       "--exit-code",
       "--",
-      "schemas/project-v1.schema.json",
+      "schemas/project-v2.schema.json",
     ],
     {
       failureMessage:

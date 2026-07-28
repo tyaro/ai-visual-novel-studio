@@ -166,7 +166,7 @@ export function getRuntimeFrame(
     });
   }
 
-  return failure("NODE_INVALID", "未処理のcommand Nodeがあります。Runtimeを再開してください。");
+  return failure("NODE_INVALID", "未処理の自動実行Nodeがあります。Runtimeを再開してください。");
 }
 
 export function advanceRuntime(
@@ -240,12 +240,25 @@ function settleAutomaticNodes(
       return failure("NODE_INVALID", "RuntimeのNode位置が不正です。");
     }
     const node = scene.nodes[state.nodeIndex];
-    if (!node || node.type !== "command") return success(state);
+    if (!node || (node.type !== "command" && node.type !== "jump")) {
+      return success(state);
+    }
 
-    const effected = applyEffects(project, state.variables, node.effects);
-    if (!effected.ok) return effected;
-    state.variables = effected.value;
-    state.nodeIndex += 1;
+    if (node.type === "jump") {
+      if (!findScene(project, node.targetSceneId)) {
+        return failure(
+          "SCENE_MISSING",
+          `Jump Nodeの遷移先シーン '${node.targetSceneId}' が見つかりません。`,
+        );
+      }
+      state.currentSceneId = node.targetSceneId;
+      state.nodeIndex = 0;
+    } else {
+      const effected = applyEffects(project, state.variables, node.effects);
+      if (!effected.ok) return effected;
+      state.variables = effected.value;
+      state.nodeIndex += 1;
+    }
   }
   return failure(
     "AUTOMATIC_STEP_LIMIT",

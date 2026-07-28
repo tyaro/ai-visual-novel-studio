@@ -73,4 +73,62 @@ describe("inspectProject", () => {
       findings.filter((finding) => finding.id.startsWith("asset.expression.missing:")),
     ).toHaveLength(0);
   });
+
+  it("uses Jump transitions for reachability and ending paths", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes = [
+      {
+        id: "scene-start",
+        title: "開始",
+        nodes: [
+          { id: "jump-ending", type: "jump", targetSceneId: "scene-ending" },
+          { id: "after-jump", type: "narration", text: "到達しない" },
+        ],
+      },
+      {
+        id: "scene-ending",
+        title: "終幕",
+        nodes: [{ id: "end", type: "end", endingName: "完" }],
+      },
+    ];
+    project.story.startSceneId = "scene-start";
+
+    const findings = inspectProject(project);
+
+    expect(
+      findings.some((finding) => finding.id === "story.scene.unreachable:scene-ending"),
+    ).toBe(false);
+    expect(
+      findings.some((finding) => finding.id === "story.scene.no-ending-path:scene-start"),
+    ).toBe(false);
+    expect(
+      findings.some(
+        (finding) =>
+          finding.id ===
+          "story.node.unreachable-after-jump:scene-start:jump-ending",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not count an End Node after Jump as an ending path", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes = [
+      {
+        id: "scene-loop",
+        title: "循環",
+        nodes: [
+          { id: "jump-loop", type: "jump", targetSceneId: "scene-loop" },
+          { id: "unreachable-end", type: "end", endingName: "偽の終幕" },
+        ],
+      },
+    ];
+    project.story.startSceneId = "scene-loop";
+
+    const ids = inspectProject(project).map((finding) => finding.id);
+
+    expect(ids).toContain("story.scene.no-ending-path:scene-loop");
+    expect(ids).toContain(
+      "story.node.unreachable-after-jump:scene-loop:jump-loop",
+    );
+  });
 });

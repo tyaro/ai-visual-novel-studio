@@ -40,6 +40,7 @@
     dialogue: "台詞",
     choice: "選択肢",
     command: "変数操作",
+    jump: "シーン移動",
     end: "終了",
   };
 
@@ -250,7 +251,11 @@
       };
     }
     if (type === "command") return { id, type, effects: [] };
-    return { id, type, endingName: "" };
+    if (type === "jump") {
+      if (!draft) return null;
+      return { id, type, targetSceneId: draft.id };
+    }
+    return { id, type: "end", endingName: "" };
   }
 
   function updateSelectedNode(node: StoryNode): void {
@@ -487,6 +492,12 @@
     if (node.type === "dialogue" || node.type === "narration") return node.text || "テキスト未入力";
     if (node.type === "choice") return `${node.choices.length}個の選択肢`;
     if (node.type === "command") return `${node.effects.length}個の変数操作`;
+    if (node.type === "jump") {
+      return (
+        project.story.scenes.find((scene) => scene.id === node.targetSceneId)?.title ??
+        "遷移先未設定"
+      );
+    }
     return node.endingName || "エンディング";
   }
 
@@ -724,6 +735,22 @@
                 </div>
               {/each}
               {#if !project.variables.length}<p class="hint">先に変数を作成してください。</p>{/if}
+            {:else if selectedNode.type === "jump"}
+              <label>遷移先シーン
+                <select
+                  value={selectedNode.targetSceneId}
+                  onchange={(event) =>
+                    updateSelectedNode({
+                      ...selectedNode,
+                      targetSceneId: event.currentTarget.value,
+                    })}
+                >
+                  {#each project.story.scenes as scene}
+                    <option value={scene.id}>{scene.title}</option>
+                  {/each}
+                </select>
+                <small>到達すると、このシーンの後続Nodeを実行せず遷移先の先頭へ移動します。</small>
+              </label>
             {:else}
               <label>エンディング名<input value={selectedNode.endingName ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, endingName: event.currentTarget.value || undefined })} placeholder="例：また会う日まで" /></label>
             {/if}
@@ -733,7 +760,7 @@
         </div>
       </div>
     {:else}
-      <div class="blank"><span>物</span><strong>最初のシーンを作りましょう</strong><p>シーンには台詞、選択肢、変数操作、終了を順番に配置できます。</p><button type="button" onclick={addScene}>＋ シーンを追加</button></div>
+      <div class="blank"><span>物</span><strong>最初のシーンを作りましょう</strong><p>シーンには台詞、選択肢、シーン移動、変数操作、終了を順番に配置できます。</p><button type="button" onclick={addScene}>＋ シーンを追加</button></div>
     {/if}
   </section>
 </div>

@@ -1109,6 +1109,7 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
                 | StoryNode::Narration { id, .. }
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
+                | StoryNode::Jump { id, .. }
                 | StoryNode::End { id, .. } => id,
             };
             id == &entry.node_id
@@ -1196,8 +1197,11 @@ pub(crate) fn read_project_file(path: &Path) -> CommandResult<Project> {
         .ok_or_else(|| CommandError::invalid("schemaVersionがありません。"))?;
     if schema_version != crate::domain::PROJECT_SCHEMA_VERSION as u64 {
         return Err(CommandError::new(
-            "UNSUPPORTED_SCHEMA",
-            format!("schemaVersion {schema_version} はこのアプリでは開けません。"),
+            "UNSUPPORTED_SCHEMA_VERSION",
+            format!(
+                "schemaVersion {schema_version} はこのアプリでは開けません。対応バージョンは {} です。",
+                crate::domain::PROJECT_SCHEMA_VERSION
+            ),
         ));
     }
     let project: Project = serde_json::from_value(value).map_err(|error| {
@@ -1413,6 +1417,23 @@ mod tests {
         let opened = open_project(saved.root_path.clone()).unwrap();
         assert_eq!(opened.project.description, "保存テスト");
         assert!(opened.recovery.is_none());
+    }
+
+    #[test]
+    fn rejects_v1_project_without_overwriting_it() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join(PROJECT_FILE_NAME);
+        let mut value = serde_json::to_value(Project::blank("旧Project")).unwrap();
+        value["schemaVersion"] = serde_json::json!(1);
+        let original = serde_json::to_vec_pretty(&value).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let error = read_project_file(&path).unwrap_err();
+
+        assert_eq!(error.code, "UNSUPPORTED_SCHEMA_VERSION");
+        assert!(error.message.contains("schemaVersion 1"));
+        assert!(error.message.contains("2"));
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-M0〜M10まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、条件分岐を含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
+M0〜M10とM11A〜M11C-1まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、条件分岐とJumpを含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
 
 ## できること
 
@@ -12,9 +12,9 @@ M0〜M10まで実装済みです。Svelte製のエディター、Tauri v2デス�
 - 画像サイズと内容を検証し、PNGサムネイルを生成する
 - Project Command適用後に自動保存する
 - 正本より新しい自動保存を復旧または破棄する
-- RustとTypeScriptで `schemas/project-v1.schema.json` を共有する
+- RustとTypeScriptで `schemas/project-v2.schema.json` を共有する
 - キャラクターのプロフィールと特徴を編集する
-- シーンへナレーション、台詞、選択肢、変数操作、終了を配置する
+- シーンへナレーション、台詞、選択肢、変数操作、シーン移動、終了を配置する
 - string、number、boolean変数と条件・効果を編集する
 - 開始シーンから分岐を試遊し、台詞履歴と変数値を確認する
 - Runtimeをクイックセーブし、Projectごとにロードして再開する
@@ -97,7 +97,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 共有SchemaをRust型から再生成する場合:
 
 ```powershell
-cargo run --manifest-path src-tauri/Cargo.toml --bin generate_project_schema -- schemas/project-v1.schema.json
+cargo run --manifest-path src-tauri/Cargo.toml --bin generate_project_schema -- schemas/project-v2.schema.json
 ```
 
 ## プロジェクト形式

@@ -305,9 +305,10 @@ interface EditorDraftGuard {
 ### Schema方針
 
 - `PROJECT_SCHEMA_VERSION`を2へ更新する。
-- Rust型、TypeScript型、共有Schema、サンプルProject、テストfixtureを一括更新する。
-- v1 Projectは`UNSUPPORTED_SCHEMA_VERSION`として拒否する。
+- Rust型、TypeScript型、`schemas/project-v2.schema.json`、サンプルProject、テストfixtureを一括更新し、v1 Schemaを現行の共有Schemaとして残さない。
+- OSからProjectを開く時は、v1を含む非対応版を`UNSUPPORTED_SCHEMA_VERSION`として拒否し、検出した版と対応版をエラーへ含める。
 - v1からv2への自動移行は実装しない。
+- 非対応版を部分的に読み込んだり、自動保存で上書きしたりしない。
 
 ### Jump Node
 
@@ -320,10 +321,26 @@ interface JumpNode {
 ```
 
 - Jump到達時に対象Sceneの先頭へ遷移する。
+- 遷移後は先頭にあるCommandまたはJumpの自動実行を継続し、Jump自体はRuntime履歴へ追加しない。
+- 対象Sceneが空なら、そのSceneの暗黙終了として扱う。
+- CommandとJumpを合わせて1回の安定化につき1,000 Nodeまで自動実行し、自己Jumpや循環Jumpは`AUTOMATIC_STEP_LIMIT`で停止する。
 - 遷移先Sceneは必須で、削除済みSceneを参照できない。
 - Jump Nodeより後ろのNodeは実行されないためInspectorで警告する。
 - Scene削除時はChoiceとJumpの両方からの参照を検査する。
-- 到達可能性とEnding到達性はChoiceとJumpを辺として扱う。
+- Scene複製時は複製元自身を指すJumpも複製先Sceneへ置き換え、外部Sceneを指すJumpは維持する。
+- 到達可能性とEnding到達性は、Jump以前にあるChoiceとJumpを辺として扱い、Jumpより後ろのNodeを経路として扱わない。
+- Story EditorではJumpを追加でき、Project内のSceneから遷移先を選択できる。自己Jumpも編集可能だが、Runtimeの循環保護とInspectorの終了経路警告の対象になる。
+
+### M11C-1受け入れ条件
+
+- 新規作成、サンプル、保存済みProjectが`schemaVersion: 2`になり、Rust・TypeScript・共有Schemaの契約が一致する。
+- v1 Projectは移行や上書きを行わず、OS読込境界で`UNSUPPORTED_SCHEMA_VERSION`として拒否される。
+- Story EditorからJumpを追加・編集でき、存在しない遷移先はProject CommandとRust検証の両方で拒否される。
+- RuntimeはJump先Sceneの先頭へ遷移し、Command / Jumpの連鎖、空Scene、循環上限を一貫して処理する。
+- Scene削除はChoiceまたはJumpから参照されている場合に拒否される。
+- Scene複製は自己Jumpだけを複製先へ向け直す。
+- InspectorはJumpを到達可能性とEnding到達性へ含め、Jump以降の到達不能Nodeを警告する。
+- Schema生成、TypeScript / Rust検査、単体テスト、製品ビルドと実画面確認が完了する。
 
 ## 9. 安全な選択シーンプレビュー
 
@@ -400,9 +417,13 @@ Projectへ保存しない項目:
 
 ### M11C-1 Schema v2 / Jump
 
-- Rust / TypeScript型
-- Schema再生成
-- Command、Runtime、Inspector、Editor
+- [x] Rust / TypeScript型と共有Schema v2
+- [x] v1拒否とv2読込
+- [x] CommandとScene削除・複製の参照整合性
+- [x] RuntimeのJump遷移と循環保護
+- [x] Inspectorの到達判定と後続Node警告
+- [x] Story EditorのJump追加・編集
+- [x] 自動テスト、製品ビルド、実画面確認
 
 ### M11C-2 プレビュー・設定
 

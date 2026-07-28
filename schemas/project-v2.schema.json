@@ -371,6 +371,26 @@
         },
         {
           "properties": {
+            "id": {
+              "type": "string"
+            },
+            "targetSceneId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "jump",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "targetSceneId"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "endingName": {
               "type": [
                 "string",
@@ -513,7 +533,7 @@
       "type": "string"
     },
     "schemaVersion": {
-      "const": 1,
+      "const": 2,
       "type": "integer"
     },
     "settings": {

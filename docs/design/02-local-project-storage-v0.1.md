@@ -27,7 +27,7 @@ my-novel/
 
 ## 3. 共有スキーマ
 
-Rustの `Project` 構造体をシリアライズ契約の実装元とし、Schemarsで `schemas/project-v1.schema.json` を生成する。TypeScriptは同じJSON SchemaをAjvで検証する。
+Rustの `Project` 構造体をシリアライズ契約の実装元とし、Schemarsで現行の `schemas/project-v2.schema.json` を生成する。TypeScriptは同じJSON SchemaをAjvで検証する。
 
 Rustテストで生成結果とチェックイン済みJSON Schemaを比較し、Rust型の変更時にスキーマ更新漏れを検出する。TypeScriptの型はJSONのフィールド名、列挙値、optional/nullの扱いを共有スキーマと一致させる。
 

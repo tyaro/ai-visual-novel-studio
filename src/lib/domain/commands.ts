@@ -270,6 +270,8 @@ function duplicateScene(
               ? payload.duplicateSceneId
               : choice.targetSceneId,
         }));
+      } else if (cloned.type === "jump" && cloned.targetSceneId === source.id) {
+        cloned.targetSceneId = payload.duplicateSceneId;
       }
       return cloned;
     }),
@@ -561,6 +563,13 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
         if (effectError) return effectError;
       }
     }
+
+    if (
+      node.type === "jump" &&
+      !project.story.scenes.some((candidate) => candidate.id === node.targetSceneId)
+    ) {
+      return invalidError("Jump Nodeの遷移先シーンが存在しません。");
+    }
   }
   return null;
 }
@@ -623,14 +632,16 @@ function deleteEntity(
 
   if (entityType === "scene") {
     const referencedAsStart = project.story.startSceneId === id;
-    const referencedByChoice = project.story.scenes.some((scene) =>
+    const referencedByTransition = project.story.scenes.some((scene) =>
       scene.nodes.some(
         (node) =>
-          node.type === "choice" && node.choices.some((choice) => choice.targetSceneId === id),
+          (node.type === "choice" &&
+            node.choices.some((choice) => choice.targetSceneId === id)) ||
+          (node.type === "jump" && node.targetSceneId === id),
       ),
     );
-    if (referencedAsStart || referencedByChoice) {
-      return inUse("このシーンは開始地点または選択肢から参照されています。");
+    if (referencedAsStart || referencedByTransition) {
+      return inUse("このシーンは開始地点、選択肢、またはJumpから参照されています。");
     }
     return removeById(project.story.scenes, id);
   }

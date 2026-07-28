@@ -212,6 +212,46 @@ describe("applyProjectCommand", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
   });
 
+  it("rejects a Jump Node whose target scene does not exist", () => {
+    const result = applyProjectCommand(sampleProject, {
+      type: "story.scene.upsert",
+      payload: {
+        id: "scene-invalid",
+        title: "不正な移動",
+        nodes: [
+          {
+            id: "jump-missing",
+            type: "jump",
+            targetSceneId: "scene-missing",
+          },
+        ],
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
+  });
+
+  it("does not delete a scene referenced by Jump", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes.push({
+      id: "scene-target",
+      title: "移動先",
+      nodes: [],
+    });
+    project.story.scenes[0].nodes.push({
+      id: "jump-target",
+      type: "jump",
+      targetSceneId: "scene-target",
+    });
+
+    const result = applyProjectCommand(project, {
+      type: "entity.delete",
+      payload: { entityType: "scene", id: "scene-target" },
+    });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
+  });
+
   it("rejects changing a referenced numeric variable to boolean", () => {
     const project = structuredClone(sampleProject);
     project.variables.push({
@@ -272,6 +312,18 @@ describe("applyProjectCommand", () => {
         },
       ],
     });
+    project.story.scenes[0].nodes.push(
+      {
+        id: "node-jump-self",
+        type: "jump",
+        targetSceneId: "scene-prologue",
+      },
+      {
+        id: "node-jump-next",
+        type: "jump",
+        targetSceneId: "scene-next",
+      },
+    );
     project.variables.push({
       id: "flag",
       name: "フラグ",
@@ -290,6 +342,8 @@ describe("applyProjectCommand", () => {
           { sourceId: "node-2", duplicateId: "copy-node-2" },
           { sourceId: "node-3", duplicateId: "copy-node-3" },
           { sourceId: "node-choice", duplicateId: "copy-node-choice" },
+          { sourceId: "node-jump-self", duplicateId: "copy-node-jump-self" },
+          { sourceId: "node-jump-next", duplicateId: "copy-node-jump-next" },
         ],
         choiceIds: [
           {
@@ -316,6 +370,8 @@ describe("applyProjectCommand", () => {
       "copy-node-2",
       "copy-node-3",
       "copy-node-choice",
+      "copy-node-jump-self",
+      "copy-node-jump-next",
     ]);
     const choiceNode = duplicate.nodes[3];
     expect(choiceNode.type).toBe("choice");
@@ -333,6 +389,14 @@ describe("applyProjectCommand", () => {
       },
     ]);
     expect(duplicate.backgroundAssetId).toBe("asset-classroom-evening");
+    expect(duplicate.nodes[4]).toMatchObject({
+      type: "jump",
+      targetSceneId: "scene-prologue-copy",
+    });
+    expect(duplicate.nodes[5]).toMatchObject({
+      type: "jump",
+      targetSceneId: "scene-next",
+    });
     expect(project.story.scenes).toHaveLength(2);
   });
 

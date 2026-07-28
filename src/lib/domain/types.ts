@@ -1,4 +1,4 @@
-export const PROJECT_SCHEMA_VERSION = 1 as const;
+export const PROJECT_SCHEMA_VERSION = 2 as const;
 
 export type ProjectId = string;
 export type CharacterId = string;
@@ -66,6 +66,7 @@ export type StoryNode =
   | NarrationNode
   | ChoiceNode
   | CommandNode
+  | JumpNode
   | EndNode;
 
 interface BaseStoryNode {
@@ -101,6 +102,11 @@ export interface Choice {
 export interface CommandNode extends BaseStoryNode {
   type: "command";
   effects: VariableEffect[];
+}
+
+export interface JumpNode extends BaseStoryNode {
+  type: "jump";
+  targetSceneId: SceneId;
 }
 
 export interface EndNode extends BaseStoryNode {

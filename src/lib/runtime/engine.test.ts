@@ -144,4 +144,70 @@ describe("runtime engine", () => {
       error: { code: "START_SCENE_MISSING" },
     });
   });
+
+  it("follows Jump Nodes and continues automatic commands in the target scene", () => {
+    const project = branchingProject();
+    project.story.scenes[0].nodes = [
+      {
+        id: "gain-before-jump",
+        type: "command",
+        effects: [{ variableId: "affection", operation: "add", value: 1 }],
+      },
+      { id: "jump-to-ending", type: "jump", targetSceneId: "good-end" },
+      { id: "unreachable", type: "narration", text: "ここには届かない。" },
+    ];
+    project.story.scenes[1].nodes = [
+      {
+        id: "gain-after-jump",
+        type: "command",
+        effects: [{ variableId: "affection", operation: "add", value: 2 }],
+      },
+      { id: "arrived", type: "narration", text: "約束の場所へ着いた。" },
+    ];
+
+    const result = createRuntimeState(project);
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        currentSceneId: "good-end",
+        nodeIndex: 1,
+        variables: { affection: 3 },
+        history: [],
+      },
+    });
+    if (!result.ok) return;
+    expect(getRuntimeFrame(project, result.value)).toMatchObject({
+      ok: true,
+      value: { type: "text", text: "約束の場所へ着いた。" },
+    });
+  });
+
+  it("treats an empty Jump target as an implicit ending", () => {
+    const project = branchingProject();
+    project.story.scenes[0].nodes = [
+      { id: "jump-empty", type: "jump", targetSceneId: "good-end" },
+    ];
+    project.story.scenes[1].nodes = [];
+
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+
+    expect(getRuntimeFrame(project, started.value)).toMatchObject({
+      ok: true,
+      value: { type: "end", sceneId: "good-end", implicit: true },
+    });
+  });
+
+  it("stops circular Jump chains at the automatic step limit", () => {
+    const project = branchingProject();
+    project.story.scenes[0].nodes = [
+      { id: "jump-loop", type: "jump", targetSceneId: "start" },
+    ];
+
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: false,
+      error: { code: "AUTOMATIC_STEP_LIMIT" },
+    });
+  });
 });

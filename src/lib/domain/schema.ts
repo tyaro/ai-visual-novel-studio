@@ -1,5 +1,5 @@
 import Ajv2020, { type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
-import projectSchema from "../../../schemas/project-v1.schema.json";
+import projectSchema from "../../../schemas/project-v2.schema.json";
 import type { Project } from "./types";
 
 export interface ProjectSchemaIssue {

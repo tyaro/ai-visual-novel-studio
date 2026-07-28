@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::Component, path::Path};
 use uuid::Uuid;
 
-pub const PROJECT_SCHEMA_VERSION: u32 = 1;
+pub const PROJECT_SCHEMA_VERSION: u32 = 2;
 
 pub fn project_json_schema() -> serde_json::Value {
     let mut schema = serde_json::to_value(schemars::schema_for!(Project))
@@ -166,6 +166,10 @@ pub enum StoryNode {
     Command {
         id: String,
         effects: Vec<VariableEffect>,
+    },
+    Jump {
+        id: String,
+        target_scene_id: String,
     },
     End {
         id: String,
@@ -399,6 +403,7 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                 | StoryNode::Narration { id, .. }
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
+                | StoryNode::Jump { id, .. }
                 | StoryNode::End { id, .. } => id,
             };
             if node_id.trim().is_empty() || !node_ids.insert(node_id.as_str()) {
@@ -477,6 +482,16 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                             &effect.variable_id,
                             &mut errors,
                         );
+                    }
+                }
+                StoryNode::Jump {
+                    target_scene_id, ..
+                } => {
+                    if !scene_ids.contains(target_scene_id.as_str()) {
+                        errors.push(format!(
+                            "Jump Nodeの遷移先Scene '{}' が存在しません。",
+                            target_scene_id
+                        ));
                     }
                 }
                 StoryNode::Narration { .. } | StoryNode::End { .. } => {}
@@ -561,6 +576,30 @@ mod tests {
     fn rejects_unknown_schema_version() {
         let mut project = Project::blank("テスト作品");
         project.schema_version = 99;
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn validates_jump_target_scene() {
+        let mut project = Project::blank("テスト作品");
+        project.story.scenes.push(Scene {
+            id: "scene-1".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![StoryNode::Jump {
+                id: "jump-1".to_string(),
+                target_scene_id: "scene-1".to_string(),
+            }],
+        });
+
+        assert!(validate_project(&project).is_ok());
+        if let StoryNode::Jump {
+            target_scene_id, ..
+        } = &mut project.story.scenes[0].nodes[0]
+        {
+            *target_scene_id = "scene-missing".to_string();
+        }
         assert!(validate_project(&project).is_err());
     }
 
@@ -661,7 +700,7 @@ mod tests {
     fn checked_in_schema_matches_rust_contract() {
         let generated = project_json_schema();
         let checked_in: serde_json::Value =
-            serde_json::from_str(include_str!("../../schemas/project-v1.schema.json")).unwrap();
+            serde_json::from_str(include_str!("../../schemas/project-v2.schema.json")).unwrap();
         assert_eq!(generated, checked_in);
     }
 }
