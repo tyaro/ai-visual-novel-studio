@@ -2,6 +2,7 @@ mod ai;
 mod builder;
 pub mod domain;
 mod error;
+mod player_settings;
 mod runtime;
 mod storage;
 
@@ -9,6 +10,7 @@ use ai::{AiProposal, GenerateAiProposalRequest};
 use builder::{BuildReceipt, BuildWindowsGameRequest};
 use domain::Project;
 use error::{CommandError, CommandResult};
+use player_settings::{PlayerSettings, ReadProgressRequest};
 use runtime::{
     GameProgressListRequest, GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest,
     LaunchContext,
@@ -168,6 +170,40 @@ async fn delete_game_progress(
 }
 
 #[tauri::command]
+async fn load_player_settings(app: tauri::AppHandle) -> CommandResult<PlayerSettings> {
+    run_blocking(move || player_settings::load_player_settings(&app)).await
+}
+
+#[tauri::command]
+async fn save_player_settings(
+    app: tauri::AppHandle,
+    settings: PlayerSettings,
+) -> CommandResult<PlayerSettings> {
+    run_blocking(move || player_settings::save_player_settings(&app, settings)).await
+}
+
+#[tauri::command]
+async fn load_read_progress(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> CommandResult<Vec<String>> {
+    run_blocking(move || player_settings::load_read_progress(&app, project_id)).await
+}
+
+#[tauri::command]
+async fn save_read_progress(
+    app: tauri::AppHandle,
+    request: ReadProgressRequest,
+) -> CommandResult<Vec<String>> {
+    run_blocking(move || player_settings::save_read_progress(&app, request)).await
+}
+
+#[tauri::command]
+async fn set_runtime_fullscreen(app: tauri::AppHandle, enabled: bool) -> CommandResult<()> {
+    player_settings::set_runtime_fullscreen(&app, enabled)
+}
+
+#[tauri::command]
 async fn generate_ai_proposal(request: GenerateAiProposalRequest) -> CommandResult<AiProposal> {
     ai::generate_ai_proposal(request).await
 }
@@ -220,6 +256,11 @@ pub fn run() {
             load_game_progress,
             list_game_progress,
             delete_game_progress,
+            load_player_settings,
+            save_player_settings,
+            load_read_progress,
+            save_read_progress,
+            set_runtime_fullscreen,
             generate_ai_proposal,
             set_ai_credential,
             has_ai_credential,

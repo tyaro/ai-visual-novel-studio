@@ -119,3 +119,85 @@ M12B-1ではBacklogからのVoice再生、既読位置への巻き戻し、検�
 - Game RuntimeはOSアプリデータ領域、EditorはProject配下、ブラウザーデモはメモリ内という既存の保存境界を維持した。
 - TypeScript型検査、137件の単体テスト、製品ビルド、Rust整形・型検査、39件の単体テストに成功した。
 - 実ブラウザでSave 1への保存・一覧表示・保存地点への復帰・全文Backlog・上書き確認を確認し、コンソールエラーがないことを確認した。
+
+## 10. M12B-2 Player Settings契約
+
+Auto、Skip、音量、全画面は作品の内容ではなく、利用者の再生環境として扱う。Project Schema、Project Command、Runtime Save、Undo / Redoへ含めない。
+
+```ts
+interface PlayerSettings {
+  bgmVolume: number;
+  voiceVolume: number;
+  seVolume: number;
+  autoDelayMs: number;
+  skipUnread: boolean;
+  fullscreen: boolean;
+}
+```
+
+- `bgmVolume`、`voiceVolume`、`seVolume`は`0`以上`1`以下とする。
+- `autoDelayMs`は本文表示完了後の待ち時間で、`500`以上`5_000`以下とする。
+- `skipUnread`の既定値は`false`とし、未読本文を利用者の明示許可なしに飛ばさない。
+- `fullscreen`の既定値は`false`とする。
+- 既定値はBGM `0.7`、Voice `1.0`、SE `1.0`、Auto待ち時間`1_800 ms`とする。
+- SE再生自体はM13Aの対象だが、設定形式とUIをM12B-2で先に固定する。
+
+Native版はTauriのOSアプリデータ領域へ`player-settings.json`として作品横断で保存する。Envelope versionは`1`、上限は64 KiBとし、原子的に置換する。ファイルがない場合、JSON破損、version不一致、値の範囲外では起動を失敗させず既定値へ戻す。生の保存パスはUIへ返さない。
+
+ブラウザー開発環境は同じ契約を`localStorage`へ保存し、利用できない環境では同一セッションのメモリへフォールバックする。
+
+既読判定はPlayer Settings本体と分離し、OSアプリデータ領域の`read-progress/<project-id-hash>.json`へ作品別に保存する。ファイル名にはProject IDのSHA-256を使い、Envelope内のProject IDとも照合する。登録値は`sceneId`と`nodeId`から作る本文Nodeキーとし、重複を除外する。ファイル上限4 MiB、最大100,000件、1キー最大512文字とする。欠損・破損・version不一致は未読として扱い、ProjectやRuntime Saveを変更しない。
+
+## 11. Auto契約
+
+- Autoは現在の本文表示が完了してから`autoDelayMs`後に一度だけ次へ進む。
+- Auto中でも選択肢とEndingを自動決定しない。選択後はAutoを継続できる。
+- メニュー、Runtimeライブラリ、Player Settingsを開いている間と、画面が非表示の間はタイマーを停止する。
+- Load、Restart、Project変更では古いタイマーを破棄し、復元後の現在Frameから再判定する。
+- AutoとSkipは同時に動作させず、一方を有効にすると他方を無効にする。
+- AutoのON / OFFは起動ごとの一時状態とし、Player Settingsへ保存しない。
+
+## 12. Skip契約
+
+- Skipは本文Frameだけを短い間隔で進め、選択肢とEndingで停止する。
+- 既読判定は現在Frameの`sceneId`と`nodeId`から作るNodeキーが作品別の既読台帳に存在するかで行う。
+- 本文を手動、Auto、Skipのいずれかで進めた時点でNodeキーを既読台帳へ追加する。
+- `skipUnread`が`false`のとき未読本文へ到達したらSkipをOFFにし、停止理由を表示する。
+- `skipUnread`が`true`の場合だけ未読本文を含めて進める。
+- メニュー、Runtimeライブラリ、Player Settings、非表示画面ではAutoと同様に一時停止する。
+- SkipのON / OFFも起動ごとの一時状態とし、Player Settingsへ保存しない。
+
+## 13. 音量・全画面契約
+
+- Game RuntimeのBGMとVoiceへ設定音量を即時反映する。
+- 音量`0`は消音として扱い、アセットやProjectを書き換えない。
+- EditorのRuntimeプレビューにも共通Player Settings UIを表示する。現在再生機能のない音声系統は設定値だけを編集する。
+- Game Runtimeの全画面はNative windowへ適用し、Native版の次回Game起動時にも保存値を復元する。
+- Editorではプレビュー領域を全画面対象とし、Studio起動時には自動で全画面化しない。
+- ブラウザーはFullscreen APIの制約に従い、利用者操作なしの自動全画面化を行わない。
+- 全画面切替に失敗した場合は通常表示を維持し、保存値を実際の状態へ戻して理由を表示する。
+
+## 14. M12B-2受け入れ条件
+
+- EditorとGame RuntimeでAutoとSkipを切り替えられる。
+- Autoが本文表示完了と待ち時間を尊重し、選択肢を自動選択しない。
+- 既定のSkipが未読本文で停止し、明示設定後だけ未読を飛ばせる。
+- BGM、Voice、SEの音量とAuto待ち時間を編集できる。
+- Game RuntimeでBGMとVoiceの音量が即時反映される。
+- Game RuntimeとEditorプレビューで全画面を切り替えられる。
+- Player SettingsがProject外のOSアプリデータ領域へ作品横断で保存される。
+- 設定ファイルがない、または破損していても既定値でRuntimeを起動できる。
+- Auto / Skipの実行状態がProject、Runtime Save、Undo / Redoへ混入しない。
+- TypeScript型検査・全テスト・製品ビルド、Rust整形・型検査・全テスト、実画面確認が成功する。
+
+## 15. M12B-2実装結果
+
+- EditorとGame Runtimeへ共通Player Controlsを追加し、Auto、Skip、Player Settingsを切り替えられるようにした。
+- Autoは本文表示完了と設定待ち時間を尊重し、Skipは選択肢・Ending・未読本文で安全に停止する。
+- 作品別の既読台帳をProject外へ保存し、旧Runtime Saveの履歴もロード時に既読へ移行する。
+- BGM、Voice、SE音量、Auto待ち時間、未読Skip許可、全画面設定を作品横断のPlayer Settingsとして保存する。
+- Game RuntimeのBGMとVoiceへ音量を即時反映し、Editorでは同じ設定UIから将来のSE音量も準備できるようにした。
+- Native版はOSアプリデータ領域、ブラウザー版は`localStorage`とメモリフォールバックを使用する。
+- 欠損、破損、version不一致、値の範囲外は既定値または未読へ戻し、Runtime起動を継続する。
+- TypeScript型検査、142件の単体テスト、製品ビルド、Rust整形・型検査、42件の単体テストに成功した。
+- 実ブラウザでAuto進行、設定永続化、既読Skip、未読停止、選択肢停止、全画面導線と安全な通常表示復帰を確認し、コンソール警告・エラーがないことを確認した。

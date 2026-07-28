@@ -63,10 +63,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - errorを停止しwarningを明示確認するBuild前検査ゲート
 - Quick Saveと手動8スロットの一覧・保存・ロード・削除
 - Scene名・話者名を含むRuntime全文Backlog
+- Auto、作品別既読台帳を使う安全なSkip、BGM / Voice / SE音量
+- 全画面とProject外のOS Player Settings保存
 
 ### 残っている主要課題
 
-- Auto、Skip、音量、全画面とOSプレイヤー設定
 - SE、画面切替、複数立ち絵などの演出
 - 長編向けAIコンテキストとNode単位差分
 
@@ -121,7 +122,7 @@ M12B-1（完了）:
 - セーブスロット一覧と複数セーブ
 - 全文Backlog
 
-M12B-2:
+M12B-2（完了）:
 
 - Auto、既読Skip、未読Skip方針
 - BGM、Voice、SE音量
@@ -179,7 +180,7 @@ OSプレイヤー設定
 7. M12A-1 複合条件と条件分岐Node（完了）
 8. M12A-2 分岐マップ・Ending経路・Build検査ゲート（完了）
 9. M12B-1 複数セーブと全文Backlog（完了）
-10. M12B-2 Auto・Skip・音量・全画面・プレイヤー設定
+10. M12B-2 Auto・Skip・音量・全画面・プレイヤー設定（完了）
 11. M13A 演出
 12. M13B AI拡張
 
@@ -197,4 +198,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM12B-2「Auto・Skip・音量・全画面・プレイヤー設定」を実装する。Projectへ保存しない個人設定をOSアプリデータ領域へ作品横断で保存する契約を先に定義する。
+次はM13A「演出」を実装する。SE、背景・BGM制御、フェード、複数立ち絵とRuntime Saveへ復元する演出状態の契約を先に定義する。

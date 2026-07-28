@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type {
     Asset,
     Project,
@@ -8,6 +8,7 @@
   } from "../domain/types";
   import { createGameRuntimeGateway } from "../runtime/gateway";
   import RuntimeLibrary from "./RuntimeLibrary.svelte";
+  import RuntimePlayerControls from "./RuntimePlayerControls.svelte";
   import {
     advanceRuntime,
     chooseRuntimeChoice,
@@ -16,10 +17,21 @@
     resumeRuntimeState,
     type RuntimeResult,
   } from "../runtime/engine";
+  import {
+    createDefaultPlayerSettings,
+    createPlayerSettingsGateway,
+    readNodeKey,
+    type PlayerSettings,
+  } from "../runtime/player-settings";
+  import {
+    decidePlayback,
+    type RuntimePlaybackMode,
+  } from "../runtime/playback";
 
   export let project: Project;
 
   const gateway = createGameRuntimeGateway();
+  const playerSettingsGateway = createPlayerSettingsGateway();
   const pendingAssets = new Set<string>();
 
   let runtimeState: RuntimeState | null = null;
@@ -31,7 +43,26 @@
   let menuOpen = false;
   let displayedText = "";
   let displayedNodeId = "";
+  let playerSettings = createDefaultPlayerSettings();
+  let readNodeKeys = new Set<string>();
+  let playbackMode: RuntimePlaybackMode = "manual";
+  let playerPanelOpen = false;
+  let documentHidden = false;
+  let bgmElement: HTMLAudioElement | undefined;
+  let voiceElement: HTMLAudioElement | undefined;
   let textTimer: ReturnType<typeof setInterval> | undefined;
+  let playbackTimer: ReturnType<typeof setTimeout> | undefined;
+  let playbackScheduleKey = "";
+  let playerSettingsSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let readProgressSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let fullscreenVerificationTimer: ReturnType<typeof setTimeout> | undefined;
+  let playerSettingsWriteQueue: Promise<void> = Promise.resolve();
+  let playerSettingsDirty = false;
+  let playerSettingsRevision = 0;
+  let readProgressWriteQueue: Promise<void> = Promise.resolve();
+  let readProgressLoaded = false;
+  let readProgressDirty = false;
+  let readProgressRevision = 0;
 
   $: frameResult = runtimeState ? getRuntimeFrame(project, runtimeState) : null;
   $: frame = frameResult?.ok ? frameResult.value : null;
@@ -56,9 +87,64 @@
   $: void ensureAsset(portraitAsset);
   $: void ensureAsset(voiceAsset);
   $: syncDisplayedText(frame);
+  $: if (bgmElement) bgmElement.volume = playerSettings.bgmVolume;
+  $: if (voiceElement) voiceElement.volume = playerSettings.voiceVolume;
+  $: syncPlaybackSchedule(
+    frame,
+    runtimeState,
+    displayedText,
+    playbackMode,
+    playerSettings,
+    readNodeKeys,
+    menuOpen ||
+      Boolean(runtimeLibraryTab) ||
+      playerPanelOpen ||
+      documentHidden,
+  );
+
+  onMount(() => {
+    documentHidden = document.hidden;
+    const handleVisibility = () => {
+      documentHidden = document.hidden;
+    };
+    const handleFullscreenChange = () => {
+      if (
+        !playerSettingsGateway.native &&
+        playerSettings.fullscreen &&
+        !document.fullscreenElement
+      ) {
+        updatePlayerSettings({ ...playerSettings, fullscreen: false });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    const fullscreenMonitor = window.setInterval(() => {
+      if (
+        !playerSettingsGateway.native &&
+        playerSettings.fullscreen &&
+        !document.fullscreenElement
+      ) {
+        updatePlayerSettings({ ...playerSettings, fullscreen: false });
+        runtimeMessage =
+          "全画面が解除されたため通常表示へ設定を戻しました。";
+      }
+    }, 1_000);
+    void initializePlayerData();
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      window.clearInterval(fullscreenMonitor);
+    };
+  });
 
   onDestroy(() => {
     if (textTimer) clearInterval(textTimer);
+    if (playbackTimer) clearTimeout(playbackTimer);
+    if (playerSettingsSaveTimer) clearTimeout(playerSettingsSaveTimer);
+    if (readProgressSaveTimer) clearTimeout(readProgressSaveTimer);
+    if (fullscreenVerificationTimer) clearTimeout(fullscreenVerificationTimer);
+    void persistPlayerSettings();
+    void persistReadProgress();
   });
 
   function startRuntime(): void {
@@ -75,7 +161,7 @@
       revealCurrentText();
       return;
     }
-    acceptState(advanceRuntime(project, runtimeState));
+    advanceCurrentText();
   }
 
   function choose(choiceId: string): void {
@@ -131,6 +217,7 @@
       });
       const resumed = resumeRuntimeState(project, loaded);
       if (!resumed.ok) throw resumed.error;
+      mergeHistoryReadProgress(resumed.value);
       runtimeState = resumed.value;
       runtimeMessage = `${saveSlotLabel(slot)}から再開しました。`;
       menuOpen = false;
@@ -146,6 +233,7 @@
     tab: "save" | "load" | "backlog",
   ): Promise<void> {
     menuOpen = false;
+    playerPanelOpen = false;
     runtimeLibraryTab = tab;
     await refreshGameSaves();
   }
@@ -182,6 +270,7 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLInputElement) return;
+    if (playerPanelOpen) return;
     if (runtimeLibraryTab) {
       if (event.key === "Escape") runtimeLibraryTab = null;
       return;
@@ -199,6 +288,11 @@
 
   function closeMenuFromBackdrop(event: MouseEvent): void {
     if (event.target === event.currentTarget) menuOpen = false;
+  }
+
+  function toggleMenu(): void {
+    playerPanelOpen = false;
+    menuOpen = !menuOpen;
   }
 
   function syncDisplayedText(currentFrame: typeof frame): void {
@@ -231,6 +325,214 @@
     if (textTimer) clearInterval(textTimer);
     textTimer = undefined;
     displayedText = frame.text;
+  }
+
+  async function initializePlayerData(): Promise<void> {
+    try {
+      const [settings, savedReadNodeKeys] = await Promise.all([
+        playerSettingsGateway.loadSettings(),
+        playerSettingsGateway.loadReadProgress(project.id),
+      ]);
+      playerSettings = playerSettingsGateway.native
+        ? settings
+        : {
+            ...settings,
+            fullscreen: Boolean(document.fullscreenElement),
+          };
+      readNodeKeys = new Set([...savedReadNodeKeys, ...readNodeKeys]);
+      readProgressLoaded = true;
+      if (readProgressDirty) scheduleReadProgressSave();
+    } catch (error) {
+      runtimeMessage = `Player Settingsを読み込めません: ${errorMessage(error)}`;
+    }
+  }
+
+  function toggleAuto(): void {
+    playbackMode = playbackMode === "auto" ? "manual" : "auto";
+    runtimeMessage =
+      playbackMode === "auto"
+        ? "Autoを開始しました。"
+        : "Autoを停止しました。";
+  }
+
+  function toggleSkip(): void {
+    playbackMode = playbackMode === "skip" ? "manual" : "skip";
+    runtimeMessage =
+      playbackMode === "skip"
+        ? playerSettings.skipUnread
+          ? "未読を含むSkipを開始しました。"
+          : "既読Skipを開始しました。"
+        : "Skipを停止しました。";
+  }
+
+  function updatePlayerSettings(settings: PlayerSettings): void {
+    playerSettings = settings;
+    playerSettingsDirty = true;
+    playerSettingsRevision += 1;
+    if (playerSettingsSaveTimer) clearTimeout(playerSettingsSaveTimer);
+    playerSettingsSaveTimer = setTimeout(() => {
+      playerSettingsSaveTimer = undefined;
+      void persistPlayerSettings();
+    }, 250);
+  }
+
+  function persistPlayerSettings(): Promise<void> {
+    if (!playerSettingsDirty) return Promise.resolve();
+    const settings = structuredClone(playerSettings);
+    const revision = playerSettingsRevision;
+    const operation = playerSettingsWriteQueue.then(async () => {
+      try {
+        const saved = await playerSettingsGateway.saveSettings(settings);
+        if (revision === playerSettingsRevision) {
+          playerSettings = saved;
+          playerSettingsDirty = false;
+        }
+      } catch (error) {
+        runtimeMessage = `Player Settingsを保存できません: ${errorMessage(error)}`;
+      }
+    });
+    playerSettingsWriteQueue = operation;
+    return operation;
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    const enabled = !playerSettings.fullscreen;
+    try {
+      await playerSettingsGateway.setWindowFullscreen(enabled);
+      updatePlayerSettings({ ...playerSettings, fullscreen: enabled });
+      runtimeMessage = enabled
+        ? "全画面表示に切り替えました。"
+        : "通常表示に戻しました。";
+      if (enabled && !playerSettingsGateway.native) {
+        if (fullscreenVerificationTimer) {
+          clearTimeout(fullscreenVerificationTimer);
+        }
+        fullscreenVerificationTimer = setTimeout(() => {
+          fullscreenVerificationTimer = undefined;
+          if (document.fullscreenElement) return;
+          updatePlayerSettings({ ...playerSettings, fullscreen: false });
+          runtimeMessage =
+            "ブラウザーが全画面を維持できなかったため通常表示に戻しました。";
+        }, 500);
+      }
+    } catch (error) {
+      updatePlayerSettings({ ...playerSettings, fullscreen: false });
+      runtimeMessage = `全画面を切り替えられません: ${errorMessage(error)}`;
+    }
+  }
+
+  function syncPlaybackSchedule(
+    currentFrame: typeof frame,
+    currentState: RuntimeState | null,
+    currentDisplayedText: string,
+    mode: RuntimePlaybackMode,
+    settings: PlayerSettings,
+    currentReadNodeKeys: ReadonlySet<string>,
+    blocked: boolean,
+  ): void {
+    const decision = decidePlayback({
+      mode,
+      frame: currentFrame,
+      state: currentState,
+      settings,
+      readNodeKeys: currentReadNodeKeys,
+      textComplete:
+        currentFrame?.type !== "text" ||
+        currentDisplayedText === currentFrame.text,
+      blocked,
+    });
+    const scheduleKey = JSON.stringify([
+      mode,
+      currentFrame?.type,
+      currentFrame && "sceneId" in currentFrame
+        ? currentFrame.sceneId
+        : "",
+      currentFrame?.type === "text" ? currentFrame.nodeId : "",
+      decision,
+      currentState?.history.length ?? 0,
+      currentReadNodeKeys.size,
+      blocked,
+    ]);
+    if (scheduleKey === playbackScheduleKey) return;
+    playbackScheduleKey = scheduleKey;
+    if (playbackTimer) clearTimeout(playbackTimer);
+    playbackTimer = undefined;
+
+    if (decision.action === "stop-skip") {
+      playbackMode = "manual";
+      runtimeMessage =
+        decision.reason === "unread"
+          ? "未読本文に到達したためSkipを停止しました。"
+          : "選択肢またはEndingでSkipを停止しました。";
+      return;
+    }
+    if (decision.action !== "advance") return;
+    playbackTimer = setTimeout(() => {
+      playbackTimer = undefined;
+      if (scheduleKey !== playbackScheduleKey) return;
+      advanceCurrentText();
+    }, decision.delayMs);
+  }
+
+  function advanceCurrentText(): void {
+    if (!runtimeState || frame?.type !== "text") return;
+    markCurrentFrameRead();
+    acceptState(advanceRuntime(project, runtimeState));
+  }
+
+  function markCurrentFrameRead(): void {
+    if (frame?.type !== "text") return;
+    addReadNodeKeys([readNodeKey(frame.sceneId, frame.nodeId)]);
+  }
+
+  function mergeHistoryReadProgress(state: RuntimeState): void {
+    addReadNodeKeys(
+      state.history.map((entry) =>
+        readNodeKey(entry.sceneId, entry.nodeId),
+      ),
+    );
+  }
+
+  function addReadNodeKeys(nodeKeys: string[]): void {
+    const next = new Set(readNodeKeys);
+    for (const nodeKey of nodeKeys) next.add(nodeKey);
+    if (next.size === readNodeKeys.size) return;
+    readNodeKeys = next;
+    readProgressDirty = true;
+    readProgressRevision += 1;
+    scheduleReadProgressSave();
+  }
+
+  function scheduleReadProgressSave(): void {
+    if (!readProgressLoaded) return;
+    if (readProgressSaveTimer) clearTimeout(readProgressSaveTimer);
+    readProgressSaveTimer = setTimeout(() => {
+      readProgressSaveTimer = undefined;
+      void persistReadProgress();
+    }, 250);
+  }
+
+  function persistReadProgress(): Promise<void> {
+    if (!readProgressLoaded || !readProgressDirty) {
+      return Promise.resolve();
+    }
+    const nodeKeys = [...readNodeKeys];
+    const revision = readProgressRevision;
+    const operation = readProgressWriteQueue.then(async () => {
+      try {
+        await playerSettingsGateway.saveReadProgress({
+          projectId: project.id,
+          nodeKeys,
+        });
+        if (revision === readProgressRevision) {
+          readProgressDirty = false;
+        }
+      } catch (error) {
+        runtimeMessage = `既読台帳を保存できません: ${errorMessage(error)}`;
+      }
+    });
+    readProgressWriteQueue = operation;
+    return operation;
   }
 
   async function ensureAsset(asset: Asset | undefined): Promise<void> {
@@ -301,10 +603,25 @@
         <span>VISUAL NOVEL</span>
         <strong>{project.title}</strong>
       </div>
-      <button type="button" onclick={() => (menuOpen = !menuOpen)} aria-label="メニュー">
+      <button type="button" onclick={toggleMenu} aria-label="メニュー">
         <i></i><i></i><i></i>
       </button>
     </header>
+
+    <RuntimePlayerControls
+      settings={playerSettings}
+      fullscreenActive={playerSettings.fullscreen}
+      autoActive={playbackMode === "auto"}
+      skipActive={playbackMode === "skip"}
+      panelOpen={playerPanelOpen}
+      disabled={frame?.type !== "text"}
+      variant="game"
+      ontoggleauto={toggleAuto}
+      ontoggleskip={toggleSkip}
+      onupdate={updatePlayerSettings}
+      ontogglefullscreen={toggleFullscreen}
+      onpanelchange={(open) => (playerPanelOpen = open)}
+    />
 
     {#if portraitUrl}
       <img class="character-portrait" src={portraitUrl} alt={speakerCharacter?.name ?? "登場人物"} />
@@ -384,10 +701,10 @@
   </div>
 
   {#if bgmUrl}
-    <audio src={bgmUrl} autoplay loop></audio>
+    <audio bind:this={bgmElement} src={bgmUrl} autoplay loop></audio>
   {/if}
   {#key voicePlaybackKey}
-    {#if voiceUrl}<audio src={voiceUrl} autoplay></audio>{/if}
+    {#if voiceUrl}<audio bind:this={voiceElement} src={voiceUrl} autoplay></audio>{/if}
   {/key}
 </main>
 

@@ -169,7 +169,16 @@ pub fn configure_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error:
         let width = project.settings.game_width.clamp(640, 3_840);
         let height = project.settings.game_height.clamp(480, 2_160);
         window.set_size(tauri::LogicalSize::new(width, height))?;
-        window.center()?;
+        let player_settings = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .map(|data_root| crate::player_settings::load_player_settings_in(&data_root))
+            .unwrap_or_default();
+        window.set_fullscreen(player_settings.fullscreen)?;
+        if !player_settings.fullscreen {
+            window.center()?;
+        }
     }
     Ok(())
 }

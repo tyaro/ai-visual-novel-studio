@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-M0〜M11、M12A、M12B-1まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、AND / OR複合条件と条件分岐Nodeを含むRuntimeプレビュー、分岐マップとEnding経路検査、複数セーブと全文Backlog、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、検査ゲート付きWindows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
+M0〜M11、M12A、M12Bまで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、AND / OR複合条件と条件分岐Nodeを含むRuntimeプレビュー、分岐マップとEnding経路検査、複数セーブ、全文Backlog、Auto、既読Skip、音量・全画面設定、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、検査ゲート付きWindows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
 
 ## できること
 
@@ -20,6 +20,8 @@ M0〜M11、M12A、M12B-1まで実装済みです。Svelte製のエディター�
 - 選択したシーンの先頭から、正式な開始地点やQuick Saveを変えずに試遊する
 - RuntimeをQuick Saveまたは手動8スロットへ保存し、一覧からロードして再開する
 - 既読のナレーションと台詞をScene名・話者名付きの全文Backlogで確認する
+- Autoと既読Skipで本文を進め、明示設定時だけ未読Skipを許可する
+- BGM、Voice、SE音量、Auto待ち時間、全画面を端末別に設定する
 - タイトル、説明、画面サイズ、テキスト速度、ウィンドウタイトルを一括編集する
 - OpenAI Responses APIまたはローカルOllamaから構造化Project Command案を生成する
 - AI変更をEntity単位の差分で確認し、明示適用または破棄する
@@ -35,6 +37,7 @@ M0〜M11、M12A、M12B-1まで実装済みです。Svelte製のエディター�
 - 保存済みProjectと登録アセットをWindows向け作品フォルダへ収集する
 - 編集UIを含まないゲームモードで、背景、立ち絵、BGM、Voice、分岐、Endingを再生する
 - 配布版Runtimeの複数セーブをOSのアプリデータ領域へ作品別に保存する
+- Player Settingsと作品別の既読台帳をProject外のOSアプリデータ領域へ保存する
 
 ## 必要な環境
 
