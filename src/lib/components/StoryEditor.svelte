@@ -9,6 +9,7 @@
     Choice,
     Project,
     Scene,
+    StageAction,
     StoryNode,
     VariableCondition,
     VariableEffect,
@@ -44,6 +45,7 @@
     command: "変数操作",
     jump: "シーン移動",
     branch: "条件分岐",
+    stage: "演出",
     end: "終了",
   };
 
@@ -69,6 +71,7 @@
   $: backgroundAssets = project.assets.filter((asset) => asset.type === "background");
   $: bgmAssets = project.assets.filter((asset) => asset.type === "bgm");
   $: voiceAssets = project.assets.filter((asset) => asset.type === "voice");
+  $: seAssets = project.assets.filter((asset) => asset.type === "se");
   $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeScene);
   $: draftCanApply = canApplyScene(draft, project);
   $: onguardchange(
@@ -279,6 +282,13 @@
         falseSceneId: draft.id,
       };
     }
+    if (type === "stage") {
+      return {
+        id,
+        type,
+        action: { type: "background.set", assetId: null },
+      };
+    }
     return { id, type: "end", endingName: "" };
   }
 
@@ -485,6 +495,21 @@
     return project.variables.find((variable) => variable.id === variableId)?.type ?? "string";
   }
 
+  function changeStageAction(
+    node: Extract<StoryNode, { type: "stage" }>,
+    type: StageAction["type"],
+  ): void {
+    const action: StageAction =
+      type === "background.set"
+        ? { type, assetId: null }
+        : type === "bgm.play"
+          ? { type, assetId: bgmAssets[0]?.id ?? "" }
+          : type === "se.play"
+            ? { type, assetId: seAssets[0]?.id ?? "" }
+            : { type: "bgm.stop" };
+    updateSelectedNode({ ...node, action });
+  }
+
   function nodeSummary(node: StoryNode): string {
     if (node.type === "dialogue" || node.type === "narration") return node.text || "テキスト未入力";
     if (node.type === "choice") return `${node.choices.length}個の選択肢`;
@@ -503,6 +528,22 @@
         project.story.scenes.find((scene) => scene.id === node.falseSceneId)
           ?.title ?? "未設定";
       return `成立: ${trueTitle} / 不成立: ${falseTitle}`;
+    }
+    if (node.type === "stage") {
+      const action = node.action;
+      if (action.type === "background.set") {
+        const assetId = action.assetId;
+        return assetId
+          ? `背景: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`
+          : "背景を解除";
+      }
+      if (action.type === "bgm.play") {
+        const assetId = action.assetId;
+        return `BGM: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
+      }
+      if (action.type === "bgm.stop") return "BGMを停止";
+      const assetId = action.assetId;
+      return `SE: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
     }
     return node.endingName || "エンディング";
   }
@@ -795,7 +836,82 @@
                 </label>
               </div>
               <p class="hint">Branch以降の同一Scene内Nodeには到達しません。</p>
-            {:else}
+            {:else if selectedNode.type === "stage"}
+              <label>演出
+                <select
+                  value={selectedNode.action.type}
+                  onchange={(event) =>
+                    changeStageAction(
+                      selectedNode,
+                      event.currentTarget.value as StageAction["type"],
+                    )}
+                >
+                  <option value="background.set">背景を設定・解除</option>
+                  <option value="bgm.play" disabled={!bgmAssets.length}>BGMを開始・変更</option>
+                  <option value="bgm.stop">BGMを停止</option>
+                  <option value="se.play" disabled={!seAssets.length}>SEを再生</option>
+                </select>
+              </label>
+              {#if selectedNode.action.type === "background.set"}
+                <label>背景
+                  <select
+                    value={selectedNode.action.assetId ?? ""}
+                    onchange={(event) =>
+                      updateSelectedNode({
+                        ...selectedNode,
+                        action: {
+                          type: "background.set",
+                          assetId: event.currentTarget.value || null,
+                        },
+                      })}
+                  >
+                    <option value="">背景を解除</option>
+                    {#each backgroundAssets as asset}
+                      <option value={asset.id}>{asset.name}</option>
+                    {/each}
+                  </select>
+                </label>
+              {:else if selectedNode.action.type === "bgm.play"}
+                <label>BGM
+                  <select
+                    value={selectedNode.action.assetId}
+                    onchange={(event) =>
+                      updateSelectedNode({
+                        ...selectedNode,
+                        action: {
+                          type: "bgm.play",
+                          assetId: event.currentTarget.value,
+                        },
+                      })}
+                  >
+                    {#each bgmAssets as asset}
+                      <option value={asset.id}>{asset.name}</option>
+                    {/each}
+                  </select>
+                  {#if !bgmAssets.length}<small>BGM Assetを取り込んでください。</small>{/if}
+                </label>
+              {:else if selectedNode.action.type === "se.play"}
+                <label>SE
+                  <select
+                    value={selectedNode.action.assetId}
+                    onchange={(event) =>
+                      updateSelectedNode({
+                        ...selectedNode,
+                        action: {
+                          type: "se.play",
+                          assetId: event.currentTarget.value,
+                        },
+                      })}
+                  >
+                    {#each seAssets as asset}
+                      <option value={asset.id}>{asset.name}</option>
+                    {/each}
+                  </select>
+                  {#if !seAssets.length}<small>SE Assetを取り込んでください。</small>{/if}
+                </label>
+              {/if}
+              <p class="hint">Runtimeはこの演出を一度処理してから次のNodeへ進みます。</p>
+            {:else if selectedNode.type === "end"}
               <label>エンディング名<input value={selectedNode.endingName ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, endingName: event.currentTarget.value || undefined })} placeholder="例：また会う日まで" /></label>
             {/if}
           {:else}

@@ -90,7 +90,7 @@ export function searchProject(
       },
     );
     for (const node of scene.nodes) {
-      const searchable = searchableNodeText(node);
+      const searchable = searchableNodeText(project, node);
       if (searchable.length === 0) continue;
       add(searchable, {
         id: `node:${scene.id}:${node.id}`,
@@ -204,12 +204,22 @@ export function searchProject(
   return results;
 }
 
-function searchableNodeText(node: StoryNode): string[] {
+function searchableNodeText(project: Project, node: StoryNode): string[] {
   if (node.type === "dialogue" || node.type === "narration") {
     return [node.text];
   }
   if (node.type === "choice") {
     return node.choices.map((choice) => choice.label);
+  }
+  if (node.type === "stage") {
+    const action = node.action;
+    const asset =
+      "assetId" in action && action.assetId
+        ? project.assets.find(
+            (candidate) => candidate.id === action.assetId,
+          )
+        : undefined;
+    return [stageActionLabel(action.type), asset?.name ?? ""];
   }
   return [];
 }
@@ -217,7 +227,12 @@ function searchableNodeText(node: StoryNode): string[] {
 function nodeKindLabel(node: StoryNode): string {
   if (node.type === "dialogue") return "DIALOGUE";
   if (node.type === "narration") return "NARRATION";
-  return "CHOICE";
+  if (node.type === "choice") return "CHOICE";
+  if (node.type === "stage") return "STAGE";
+  if (node.type === "command") return "COMMAND";
+  if (node.type === "jump") return "JUMP";
+  if (node.type === "branch") return "BRANCH";
+  return "END";
 }
 
 function nodeTitle(project: Project, node: StoryNode): string {
@@ -229,7 +244,19 @@ function nodeTitle(project: Project, node: StoryNode): string {
     );
   }
   if (node.type === "narration") return "ナレーション";
-  return "選択肢";
+  if (node.type === "choice") return "選択肢";
+  if (node.type === "stage") return stageActionLabel(node.action.type);
+  if (node.type === "command") return "変数操作";
+  if (node.type === "jump") return "シーン移動";
+  if (node.type === "branch") return "条件分岐";
+  return "終了";
+}
+
+function stageActionLabel(type: Extract<StoryNode, { type: "stage" }>["action"]["type"]): string {
+  if (type === "background.set") return "背景設定";
+  if (type === "bgm.play") return "BGM開始";
+  if (type === "bgm.stop") return "BGM停止";
+  return "SE再生";
 }
 
 function tokenize(value: string): string[] {

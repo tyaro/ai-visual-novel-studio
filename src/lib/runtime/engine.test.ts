@@ -4,6 +4,7 @@ import type { Project } from "../domain/types";
 import {
   advanceRuntime,
   chooseRuntimeChoice,
+  completeRuntimeStage,
   createRuntimeState,
   createRuntimeStateFromScene,
   getRuntimeFrame,
@@ -76,6 +77,262 @@ describe("runtime engine", () => {
     if (!result.ok) return;
     expect(result.value.nodeIndex).toBe(1);
     expect(result.value.variables.affection).toBe(2);
+    expect(result.value.presentation).toEqual({});
+  });
+
+  it("applies four stage actions in order and restores persistent presentation", () => {
+    const project = branchingProject();
+    project.assets.push(
+      {
+        id: "background-start",
+        type: "background",
+        name: "開始背景",
+        relativePath: "assets/backgrounds/start.png",
+      },
+      {
+        id: "background-night",
+        type: "background",
+        name: "夜背景",
+        relativePath: "assets/backgrounds/night.png",
+      },
+      {
+        id: "bgm-start",
+        type: "bgm",
+        name: "開始曲",
+        relativePath: "assets/bgm/start.ogg",
+      },
+      {
+        id: "bgm-night",
+        type: "bgm",
+        name: "夜曲",
+        relativePath: "assets/bgm/night.ogg",
+      },
+      {
+        id: "se-door",
+        type: "se",
+        name: "扉",
+        relativePath: "assets/se/door.ogg",
+      },
+    );
+    project.story.scenes = [{
+      id: "start",
+      title: "開始",
+      backgroundAssetId: "background-start",
+      bgmAssetId: "bgm-start",
+      nodes: [
+        {
+          id: "stage-background",
+          type: "stage",
+          action: { type: "background.set", assetId: "background-night" },
+        },
+        {
+          id: "stage-bgm",
+          type: "stage",
+          action: { type: "bgm.play", assetId: "bgm-night" },
+        },
+        {
+          id: "stage-se",
+          type: "stage",
+          action: { type: "se.play", assetId: "se-door" },
+        },
+        {
+          id: "stage-stop",
+          type: "stage",
+          action: { type: "bgm.stop" },
+        },
+        { id: "text", type: "narration", text: "夜になった。" },
+      ],
+    }];
+    project.story.startSceneId = "start";
+
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    expect(started.value.presentation).toEqual({
+      backgroundAssetId: "background-start",
+      bgmAssetId: "bgm-start",
+    });
+    expect(getRuntimeFrame(project, started.value)).toMatchObject({
+      ok: true,
+      value: {
+        type: "stage",
+        action: { type: "background.set", assetId: "background-night" },
+      },
+    });
+    expect(
+      resumeRuntimeState(project, structuredClone(started.value)),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "STAGE_PENDING" },
+    });
+
+    const background = completeRuntimeStage(project, started.value);
+    if (!background.ok) throw new Error(background.error.message);
+    expect(background.value.presentation).toEqual({
+      backgroundAssetId: "background-night",
+      bgmAssetId: "bgm-start",
+    });
+    const bgm = completeRuntimeStage(project, background.value);
+    if (!bgm.ok) throw new Error(bgm.error.message);
+    expect(bgm.value.presentation.bgmAssetId).toBe("bgm-night");
+    const beforeSe = structuredClone(bgm.value.presentation);
+    const se = completeRuntimeStage(project, bgm.value);
+    if (!se.ok) throw new Error(se.error.message);
+    expect(se.value.presentation).toEqual(beforeSe);
+    const stopped = completeRuntimeStage(project, se.value);
+    if (!stopped.ok) throw new Error(stopped.error.message);
+    expect(stopped.value.presentation).toEqual({
+      backgroundAssetId: "background-night",
+    });
+    expect(getRuntimeFrame(project, stopped.value)).toMatchObject({
+      ok: true,
+      value: { type: "text", nodeId: "text" },
+    });
+    expect(resumeRuntimeState(project, structuredClone(stopped.value))).toEqual({
+      ok: true,
+      value: stopped.value,
+    });
+  });
+
+  it("reapplies destination scene defaults after choice, jump, and branch", () => {
+    const makeProject = () => {
+      const project = branchingProject();
+      project.assets.push(
+        {
+          id: "background-a",
+          type: "background",
+          name: "A",
+          relativePath: "assets/backgrounds/a.png",
+        },
+        {
+          id: "background-b",
+          type: "background",
+          name: "B",
+          relativePath: "assets/backgrounds/b.png",
+        },
+        {
+          id: "bgm-a",
+          type: "bgm",
+          name: "A",
+          relativePath: "assets/bgm/a.ogg",
+        },
+        {
+          id: "bgm-b",
+          type: "bgm",
+          name: "B",
+          relativePath: "assets/bgm/b.ogg",
+        },
+      );
+      return project;
+    };
+
+    const choiceProject = makeProject();
+    choiceProject.story.scenes[0].backgroundAssetId = "background-a";
+    choiceProject.story.scenes[0].bgmAssetId = "bgm-a";
+    choiceProject.story.scenes[1].backgroundAssetId = "background-b";
+    choiceProject.story.scenes[1].bgmAssetId = "bgm-b";
+    const choiceStarted = createRuntimeState(choiceProject);
+    if (!choiceStarted.ok) throw new Error(choiceStarted.error.message);
+    const choiceText = advanceRuntime(choiceProject, choiceStarted.value);
+    if (!choiceText.ok) throw new Error(choiceText.error.message);
+    const chosen = chooseRuntimeChoice(choiceProject, choiceText.value, "good");
+    if (!chosen.ok) throw new Error(chosen.error.message);
+    expect(chosen.value.presentation).toEqual({
+      backgroundAssetId: "background-b",
+      bgmAssetId: "bgm-b",
+    });
+
+    for (const automaticType of ["jump", "branch"] as const) {
+      const project = makeProject();
+      project.story.scenes = [
+        {
+          id: "from",
+          title: "移動元",
+          backgroundAssetId: "background-a",
+          bgmAssetId: "bgm-a",
+          nodes: automaticType === "jump"
+            ? [{ id: "move", type: "jump", targetSceneId: "to" }]
+            : [{
+                id: "move",
+                type: "branch",
+                condition: {
+                  variableId: "affection",
+                  operator: "eq",
+                  value: 0,
+                },
+                trueSceneId: "to",
+                falseSceneId: "to",
+              }],
+        },
+        {
+          id: "to",
+          title: "移動先",
+          backgroundAssetId: "background-b",
+          nodes: [{ id: "end", type: "end" }],
+        },
+      ];
+      project.story.startSceneId = "from";
+      const result = createRuntimeState(project);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.currentSceneId).toBe("to");
+      expect(result.value.presentation).toEqual({
+        backgroundAssetId: "background-b",
+      });
+    }
+  });
+
+  it("rejects missing and mismatched stage assets without mutating state", () => {
+    const project = branchingProject();
+    project.story.scenes[0].nodes.unshift({
+      id: "invalid-stage",
+      type: "stage",
+      action: {
+        type: "se.play",
+        assetId: "asset-akari-prologue-voice",
+      },
+    });
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    const before = structuredClone(started.value);
+
+    expect(completeRuntimeStage(project, started.value)).toMatchObject({
+      ok: false,
+      error: { code: "NODE_INVALID" },
+    });
+    expect(started.value).toEqual(before);
+    project.story.scenes[0].nodes[0] = {
+      id: "invalid-stage",
+      type: "stage",
+      action: { type: "bgm.play", assetId: "missing" },
+    };
+    expect(completeRuntimeStage(project, started.value)).toMatchObject({
+      ok: false,
+      error: { code: "NODE_INVALID" },
+    });
+  });
+
+  it("rejects invalid Scene defaults and saved presentation references", () => {
+    const project = branchingProject();
+    project.story.scenes[0].backgroundAssetId =
+      "asset-akari-prologue-voice";
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: false,
+      error: { code: "NODE_INVALID" },
+    });
+
+    delete project.story.scenes[0].backgroundAssetId;
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    expect(
+      resumeRuntimeState(project, {
+        ...started.value,
+        presentation: {
+          bgmAssetId: "asset-akari-prologue-voice",
+        },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "NODE_INVALID" },
+    });
   });
 
   it("records text history, filters choices, applies effects, and ends", () => {

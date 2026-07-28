@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyStoryBible } from "../bible/story-bible";
-import { BrowserProjectGateway } from "./gateway";
+import {
+  assertRuntimeState,
+  BrowserProjectGateway,
+} from "./gateway";
 
 describe("BrowserProjectGateway", () => {
   it("creates, autosaves, recovers, and saves a project", async () => {
@@ -31,6 +34,39 @@ describe("BrowserProjectGateway", () => {
       parentPath: "browser://projects",
       title: "Runtimeテスト",
     });
+    await gateway.saveProject({
+      rootPath: created.rootPath,
+      project: {
+        ...created.project,
+        story: {
+          startSceneId: "scene-start",
+          scenes: [{
+            id: "scene-start",
+            title: "開始",
+            nodes: [
+              { id: "node-1", type: "narration", text: "本文1" },
+              { id: "node-2", type: "narration", text: "本文2" },
+            ],
+          }],
+        },
+        variables: [
+          {
+            id: "affection",
+            name: "好感度",
+            type: "number",
+            initialValue: 0,
+            description: "",
+          },
+          {
+            id: "promised",
+            name: "約束",
+            type: "boolean",
+            initialValue: false,
+            description: "",
+          },
+        ],
+      },
+    });
     const state = {
       currentSceneId: "scene-start",
       nodeIndex: 2,
@@ -42,6 +78,7 @@ describe("BrowserProjectGateway", () => {
           text: "約束を思い出した。",
         },
       ],
+      presentation: {},
     };
 
     const receipt = await gateway.saveRuntimeState({
@@ -88,6 +125,178 @@ describe("BrowserProjectGateway", () => {
         slot: "save-1",
       }),
     ).toMatchObject({ nodeIndex: 1 });
+  });
+
+  it("marks a version 1 Runtime Save invalid without affecting another slot", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "Runtime versionテスト",
+    });
+    await gateway.saveProject({
+      rootPath: created.rootPath,
+      project: {
+        ...created.project,
+        story: {
+          startSceneId: "scene-start",
+          scenes: [{
+            id: "scene-start",
+            title: "開始",
+            nodes: [],
+          }],
+        },
+      },
+    });
+    const state = {
+      currentSceneId: "scene-start",
+      nodeIndex: 0,
+      variables: {},
+      history: [],
+      presentation: {},
+    };
+    await gateway.saveRuntimeState({
+      rootPath: created.rootPath,
+      slot: "quick",
+      state,
+    });
+    const records = (
+      gateway as unknown as { records: Map<string, string> }
+    ).records;
+    records.set(
+      `${created.rootPath}::runtime::save-2`,
+      JSON.stringify({
+        version: 1,
+        savedAt: "2026-07-29T00:00:00.000Z",
+        state,
+      }),
+    );
+
+    expect(await gateway.listRuntimeSaves({ rootPath: created.rootPath }))
+      .toMatchObject([
+        { slot: "quick", status: "ready" },
+        { slot: "save-2", status: "invalid" },
+      ]);
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "quick",
+      }),
+    ).resolves.toEqual(state);
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "save-2",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_RUNTIME_SAVE" });
+  });
+
+  it("requires a normalized Runtime presentation state", () => {
+    const base = {
+      currentSceneId: "scene-start",
+      nodeIndex: 0,
+      variables: {},
+      history: [],
+    };
+    expect(() => assertRuntimeState(base)).toThrow();
+    expect(() =>
+      assertRuntimeState({
+        ...base,
+        presentation: { backgroundAssetId: "" },
+      }),
+    ).toThrow();
+    expect(
+      assertRuntimeState({
+        ...base,
+        presentation: {
+          backgroundAssetId: "background-a",
+          bgmAssetId: "bgm-a",
+        },
+      }),
+    ).toMatchObject({
+      presentation: {
+        backgroundAssetId: "background-a",
+        bgmAssetId: "bgm-a",
+      },
+    });
+  });
+
+  it("rejects a pending Stage state on browser save, list, and load", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "Pending Stage",
+    });
+    await gateway.saveProject({
+      rootPath: created.rootPath,
+      project: {
+        ...created.project,
+        story: {
+          startSceneId: "scene-start",
+          scenes: [{
+            id: "scene-start",
+            title: "開始",
+            nodes: [
+              {
+                id: "stage-clear",
+                type: "stage",
+                action: { type: "background.set", assetId: null },
+              },
+              { id: "end", type: "end" },
+            ],
+          }],
+        },
+      },
+    });
+    const pending = {
+      currentSceneId: "scene-start",
+      nodeIndex: 0,
+      variables: {},
+      history: [],
+      presentation: {},
+    };
+    const completed = { ...pending, nodeIndex: 1 };
+
+    await expect(
+      gateway.saveRuntimeState({
+        rootPath: created.rootPath,
+        slot: "save-2",
+        state: pending,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_RUNTIME_STATE" });
+    await gateway.saveRuntimeState({
+      rootPath: created.rootPath,
+      slot: "quick",
+      state: completed,
+    });
+    const records = (
+      gateway as unknown as { records: Map<string, string> }
+    ).records;
+    records.set(
+      `${created.rootPath}::runtime::save-2`,
+      JSON.stringify({
+        version: 2,
+        savedAt: "2026-07-29T00:00:00.000Z",
+        state: pending,
+      }),
+    );
+
+    expect(await gateway.listRuntimeSaves({ rootPath: created.rootPath }))
+      .toMatchObject([
+        { slot: "quick", status: "ready" },
+        { slot: "save-2", status: "invalid" },
+      ]);
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "save-2",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_RUNTIME_STATE" });
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "quick",
+      }),
+    ).resolves.toEqual(completed);
   });
 
   it("saves, loads, and clears chat history per project", async () => {

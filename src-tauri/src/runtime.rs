@@ -17,7 +17,7 @@ use tauri::Manager;
 
 const GAME_DIRECTORY_NAME: &str = "game";
 const PROJECT_FILE_NAME: &str = "project.json";
-const RUNTIME_SAVE_VERSION: u32 = 1;
+const RUNTIME_SAVE_VERSION: u32 = 2;
 const MAX_GAME_ASSET_BYTES: u64 = 250 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +70,11 @@ struct RuntimeSaveEnvelope {
     project_id: String,
     saved_at: String,
     state: RuntimeState,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuntimeSaveEnvelopeHeader {
+    version: u32,
 }
 
 pub fn get_launch_context() -> CommandResult<LaunchContext> {
@@ -351,18 +356,24 @@ fn load_game_progress_in(
     }
     let bytes =
         fs::read(path).map_err(|error| CommandError::io("Runtime Saveを読み込めません", error))?;
+    let header: RuntimeSaveEnvelopeHeader = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "RUNTIME_SAVE_JSON",
+            format!("Runtime Saveの形式が不正です: {error}"),
+        )
+    })?;
+    if header.version != RUNTIME_SAVE_VERSION {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_VERSION",
+            "このRuntime Saveのバージョンには対応していません。",
+        ));
+    }
     let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
         CommandError::new(
             "RUNTIME_SAVE_JSON",
             format!("Runtime Saveの形式が不正です: {error}"),
         )
     })?;
-    if envelope.version != RUNTIME_SAVE_VERSION {
-        return Err(CommandError::new(
-            "RUNTIME_SAVE_VERSION",
-            "このRuntime Saveのバージョンには対応していません。",
-        ));
-    }
     if envelope.project_id != project.id {
         return Err(CommandError::new(
             "RUNTIME_PROJECT_MISMATCH",
@@ -417,7 +428,7 @@ fn game_save_path(data_root: &Path, project_id: &str, slot: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Asset, AssetType};
+    use crate::domain::{Asset, AssetType, RuntimePresentationState};
     use std::collections::HashMap;
     use tempfile::tempdir;
 
@@ -496,6 +507,7 @@ mod tests {
             node_index: 0,
             variables: HashMap::new(),
             history: Vec::new(),
+            presentation: RuntimePresentationState::default(),
         };
         let mut project = project;
         project.story.start_scene_id = Some("scene-start".to_string());
@@ -531,6 +543,19 @@ mod tests {
             },
         )
         .unwrap();
+        let quick_path = game_save_path(&data_root, &project.id, "quick");
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&quick_path).unwrap()).unwrap();
+        legacy["version"] = serde_json::json!(1);
+        legacy["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("presentation");
+        fs::write(
+            game_save_path(&data_root, &project.id, "save-2"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
         let summaries = list_game_progress_in(&data_root, &project).unwrap();
         let loaded = load_game_progress_in(
             &data_root,
@@ -547,10 +572,21 @@ mod tests {
                 .iter()
                 .map(|summary| summary.slot.as_str())
                 .collect::<Vec<_>>(),
-            vec!["quick", "save-1"]
+            vec!["quick", "save-1", "save-2"]
         );
         assert_eq!(summaries[0].history_count, Some(0));
+        assert_eq!(summaries[2].status, storage::RuntimeSaveStatus::Invalid);
         assert_eq!(loaded, state);
+        let legacy_error = load_game_progress_in(
+            &data_root,
+            &project,
+            GameProgressLoadRequest {
+                project_id: project.id.clone(),
+                slot: "save-2".to_string(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(legacy_error.code, "RUNTIME_SAVE_VERSION");
         delete_game_progress_in(&data_root, &project.id, "quick").unwrap();
         assert!(!game_save_path(&data_root, &project.id, "quick").exists());
         assert!(game_save_path(&data_root, &project.id, "save-1").is_file());

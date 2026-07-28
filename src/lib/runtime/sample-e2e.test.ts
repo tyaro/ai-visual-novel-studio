@@ -5,6 +5,7 @@ import type { Project, RuntimeState } from "../domain/types";
 import {
   advanceRuntime,
   chooseRuntimeChoice,
+  completeRuntimeStage,
   createRuntimeState,
   getRuntimeFrame,
 } from "./engine";
@@ -27,6 +28,12 @@ function playToEnding(
       const advanced = advanceRuntime(project, state);
       if (!advanced.ok) throw new Error(advanced.error.message);
       state = advanced.value;
+      continue;
+    }
+    if (frame.value.type === "stage") {
+      const completed = completeRuntimeStage(project, state);
+      if (!completed.ok) throw new Error(completed.error.message);
+      state = completed.value;
       continue;
     }
     const selectedId = choose(frame.value.choices.map((choice) => choice.id));

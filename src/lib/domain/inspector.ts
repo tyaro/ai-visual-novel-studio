@@ -134,6 +134,36 @@ function inspectAssets(project: Project, findings: ProjectFinding[]): void {
         message: "背景アセットが設定されていません。",
       });
     }
+    for (const node of scene.nodes) {
+      if (node.type !== "stage") continue;
+      const action = node.action;
+      if (
+        action.type === "bgm.stop" ||
+        (action.type === "background.set" &&
+          action.assetId === null)
+      ) {
+        continue;
+      }
+      const expectedType =
+        action.type === "background.set"
+          ? "background"
+          : action.type === "bgm.play"
+            ? "bgm"
+            : "se";
+      const assetId = action.assetId;
+      const asset = project.assets.find(
+        (candidate) => candidate.id === assetId,
+      );
+      if (asset?.type === expectedType) continue;
+      findings.push({
+        id: `asset.stage.invalid:${scene.id}:${node.id}`,
+        severity: "error",
+        category: "asset",
+        target: scene.title,
+        message:
+          "演出Nodeが存在しないアセット、または種別の異なるアセットを参照しています。",
+      });
+    }
   }
 
   const usedCharacterIds = new Set<string>();

@@ -4,6 +4,7 @@ import type {
   Project,
   RuntimeState,
   Scene,
+  StageAction,
   StoryNode,
   VariableCondition,
   VariableDefinition,
@@ -37,6 +38,13 @@ export type RuntimeFrame =
       choices: Choice[];
     }
   | {
+      type: "stage";
+      sceneId: string;
+      sceneTitle: string;
+      nodeId: string;
+      action: StageAction;
+    }
+  | {
       type: "end";
       sceneId: string;
       sceneTitle: string;
@@ -50,6 +58,7 @@ export type RuntimeErrorCode =
   | "SCENE_MISSING"
   | "NODE_INVALID"
   | "ACTION_NOT_ALLOWED"
+  | "STAGE_PENDING"
   | "CHOICE_NOT_AVAILABLE"
   | "VARIABLE_INVALID"
   | "AUTOMATIC_STEP_LIMIT";
@@ -96,11 +105,19 @@ function createInitialRuntimeState(
     variables[definition.id] = definition.initialValue;
   }
 
+  const presentation = presentationForScene(project, sceneId);
+  const presentationValidation = validateRuntimePresentation(
+    project,
+    presentation,
+  );
+  if (!presentationValidation.ok) return presentationValidation;
+
   return settleAutomaticNodes(project, {
     currentSceneId: sceneId,
     nodeIndex: 0,
     variables,
     history: [],
+    presentation,
   });
 }
 
@@ -111,7 +128,24 @@ export function resumeRuntimeState(
   const state = structuredClone(source);
   const validation = validateRuntimeVariables(project, state.variables);
   if (!validation.ok) return { ok: false, error: validation.error };
-  return settleAutomaticNodes(project, state);
+  const presentationValidation = validateRuntimePresentation(
+    project,
+    state.presentation,
+  );
+  if (!presentationValidation.ok) {
+    return { ok: false, error: presentationValidation.error };
+  }
+  const settled = settleAutomaticNodes(project, state);
+  if (!settled.ok) return settled;
+  const frame = getRuntimeFrame(project, settled.value);
+  if (!frame.ok) return frame;
+  if (frame.value.type === "stage") {
+    return failure(
+      "STAGE_PENDING",
+      "未処理の演出を含むセーブデータは再開できません。",
+    );
+  }
+  return settled;
 }
 
 export function getRuntimeFrame(
@@ -177,6 +211,16 @@ export function getRuntimeFrame(
     });
   }
 
+  if (node.type === "stage") {
+    return success({
+      type: "stage",
+      sceneId: scene.id,
+      sceneTitle: scene.title,
+      nodeId: node.id,
+      action: structuredClone(node.action),
+    });
+  }
+
   if (node.type === "end") {
     return success({
       type: "end",
@@ -202,7 +246,9 @@ export function advanceRuntime(
       "ACTION_NOT_ALLOWED",
       frame.value.type === "choice"
         ? "選択肢を選んでください。"
-        : "物語は終了しています。",
+        : frame.value.type === "stage"
+          ? "演出処理の完了を待ってください。"
+          : "物語は終了しています。",
     );
   }
 
@@ -245,6 +291,41 @@ export function chooseRuntimeChoice(
   state.variables = effected.value;
   state.currentSceneId = choice.targetSceneId;
   state.nodeIndex = 0;
+  state.presentation = presentationForScene(project, choice.targetSceneId);
+  const presentationValidation = validateRuntimePresentation(
+    project,
+    state.presentation,
+  );
+  if (!presentationValidation.ok) return presentationValidation;
+  return settleAutomaticNodes(project, state);
+}
+
+export function completeRuntimeStage(
+  project: Project,
+  source: RuntimeState,
+): RuntimeResult<RuntimeState> {
+  const frame = getRuntimeFrame(project, source);
+  if (!frame.ok) return frame;
+  if (frame.value.type !== "stage") {
+    return failure("ACTION_NOT_ALLOWED", "現在のNodeは演出ではありません。");
+  }
+  const actionValidation = validateStageAction(project, frame.value.action);
+  if (!actionValidation.ok) return actionValidation;
+
+  const state = structuredClone(source);
+  const action = frame.value.action;
+  if (action.type === "background.set") {
+    if (action.assetId === null) {
+      delete state.presentation.backgroundAssetId;
+    } else {
+      state.presentation.backgroundAssetId = action.assetId;
+    }
+  } else if (action.type === "bgm.play") {
+    state.presentation.bgmAssetId = action.assetId;
+  } else if (action.type === "bgm.stop") {
+    delete state.presentation.bgmAssetId;
+  }
+  state.nodeIndex += 1;
   return settleAutomaticNodes(project, state);
 }
 
@@ -280,6 +361,15 @@ function settleAutomaticNodes(
       }
       state.currentSceneId = node.targetSceneId;
       state.nodeIndex = 0;
+      state.presentation = presentationForScene(
+        project,
+        node.targetSceneId,
+      );
+      const presentationValidation = validateRuntimePresentation(
+        project,
+        state.presentation,
+      );
+      if (!presentationValidation.ok) return presentationValidation;
     } else if (node.type === "branch") {
       const matched = evaluateConditionExpression(
         project,
@@ -298,6 +388,12 @@ function settleAutomaticNodes(
       }
       state.currentSceneId = targetSceneId;
       state.nodeIndex = 0;
+      state.presentation = presentationForScene(project, targetSceneId);
+      const presentationValidation = validateRuntimePresentation(
+        project,
+        state.presentation,
+      );
+      if (!presentationValidation.ok) return presentationValidation;
     } else {
       const effected = applyEffects(project, state.variables, node.effects);
       if (!effected.ok) return effected;
@@ -309,6 +405,38 @@ function settleAutomaticNodes(
     "AUTOMATIC_STEP_LIMIT",
     "自動実行Nodeが上限を超えました。シーン構成を確認してください。",
   );
+}
+
+function validateStageAction(
+  project: Project,
+  action: StageAction,
+): RuntimeResult<void> {
+  if (action.type === "bgm.stop") return success(undefined);
+  if (action.type === "background.set" && action.assetId === null) {
+    return success(undefined);
+  }
+  if (action.assetId === null) {
+    return failure("NODE_INVALID", "演出が参照するアセットIDが不正です。");
+  }
+  if (!action.assetId.trim()) {
+    return failure("NODE_INVALID", "演出が参照するアセットIDが空です。");
+  }
+  const asset = project.assets.find(
+    (candidate) => candidate.id === action.assetId,
+  );
+  const expectedType =
+    action.type === "background.set"
+      ? "background"
+      : action.type === "bgm.play"
+        ? "bgm"
+        : "se";
+  if (!asset || asset.type !== expectedType) {
+    return failure(
+      "NODE_INVALID",
+      "演出が参照するアセットが存在しないか、種別が一致しません。",
+    );
+  }
+  return success(undefined);
 }
 
 function evaluateConditionExpression(
@@ -427,6 +555,57 @@ function validateRuntimeVariables(
     }
   }
   return success(undefined);
+}
+
+function validateRuntimePresentation(
+  project: Project,
+  presentation: RuntimeState["presentation"] | undefined,
+): RuntimeResult<void> {
+  if (!presentation || typeof presentation !== "object") {
+    return failure("NODE_INVALID", "セーブデータの演出状態が不正です。");
+  }
+  if (
+    presentation.backgroundAssetId !== undefined &&
+    (!presentation.backgroundAssetId.trim() ||
+      !project.assets.some(
+        (asset) =>
+          asset.id === presentation.backgroundAssetId &&
+          asset.type === "background",
+      ))
+  ) {
+    return failure(
+      "NODE_INVALID",
+      "セーブデータの背景アセットが存在しないか、種別が一致しません。",
+    );
+  }
+  if (
+    presentation.bgmAssetId !== undefined &&
+    (!presentation.bgmAssetId.trim() ||
+      !project.assets.some(
+        (asset) =>
+          asset.id === presentation.bgmAssetId && asset.type === "bgm",
+      ))
+  ) {
+    return failure(
+      "NODE_INVALID",
+      "セーブデータのBGMアセットが存在しないか、種別が一致しません。",
+    );
+  }
+  return success(undefined);
+}
+
+function presentationForScene(
+  project: Project,
+  sceneId: string,
+): RuntimeState["presentation"] {
+  const scene = findScene(project, sceneId);
+  if (!scene) return {};
+  return {
+    ...(scene.backgroundAssetId
+      ? { backgroundAssetId: scene.backgroundAssetId }
+      : {}),
+    ...(scene.bgmAssetId ? { bgmAssetId: scene.bgmAssetId } : {}),
+  };
 }
 
 function findScene(project: Project, sceneId: string): Scene | undefined {

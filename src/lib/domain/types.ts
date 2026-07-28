@@ -34,7 +34,7 @@ export interface CharacterPortrait {
   assetId: AssetId;
 }
 
-export type AssetType = "background" | "character" | "bgm" | "voice";
+export type AssetType = "background" | "character" | "bgm" | "voice" | "se";
 
 export interface Asset {
   id: AssetId;
@@ -68,6 +68,7 @@ export type StoryNode =
   | CommandNode
   | JumpNode
   | BranchNode
+  | StageNode
   | EndNode;
 
 interface BaseStoryNode {
@@ -117,6 +118,17 @@ export interface BranchNode extends BaseStoryNode {
   falseSceneId: SceneId;
 }
 
+export type StageAction =
+  | { type: "background.set"; assetId: AssetId | null }
+  | { type: "bgm.play"; assetId: AssetId }
+  | { type: "bgm.stop" }
+  | { type: "se.play"; assetId: AssetId };
+
+export interface StageNode extends BaseStoryNode {
+  type: "stage";
+  action: StageAction;
+}
+
 export interface EndNode extends BaseStoryNode {
   type: "end";
   endingName?: string;
@@ -164,6 +176,12 @@ export interface RuntimeState {
   nodeIndex: number;
   variables: Record<VariableId, VariableValue>;
   history: RuntimeHistoryEntry[];
+  presentation: RuntimePresentationState;
+}
+
+export interface RuntimePresentationState {
+  backgroundAssetId?: AssetId;
+  bgmAssetId?: AssetId;
 }
 
 export interface RuntimeHistoryEntry {

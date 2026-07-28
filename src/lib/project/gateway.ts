@@ -24,7 +24,11 @@ import type {
   RuntimeState,
   VariableValue,
 } from "../domain/types";
-import { RUNTIME_SAVE_SLOTS } from "../runtime/saves";
+import {
+  RUNTIME_SAVE_SLOTS,
+  RUNTIME_SAVE_VERSION,
+} from "../runtime/saves";
+import { resumeRuntimeState } from "../runtime/engine";
 import type {
   AutosaveReceipt,
   BuildReceipt,
@@ -85,6 +89,13 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null> {
     return invoke("load_asset_thumbnail", { rootPath, relativePath });
+  }
+
+  async loadProjectAsset(
+    rootPath: string,
+    relativePath: string,
+  ): Promise<string> {
+    return invoke("load_project_asset", { rootPath, relativePath });
   }
 
   async saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt> {
@@ -207,15 +218,28 @@ export class BrowserProjectGateway implements ProjectGateway {
     return null;
   }
 
+  async loadProjectAsset(
+    _rootPath: string,
+    _relativePath: string,
+  ): Promise<string> {
+    throw operationError(
+      "TAURI_REQUIRED",
+      "ブラウザープレビューでは音声アセットを読み込めません。",
+    );
+  }
+
   async saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt> {
     if (!this.records.has(mainKey(request.rootPath))) {
       throw operationError("PROJECT_NOT_FOUND", "保存先のプロジェクトが見つかりません。");
     }
-    const state = assertRuntimeState(request.state);
+    const state = this.assertRuntimeStateForProject(
+      request.rootPath,
+      request.state,
+    );
     const savedAt = new Date().toISOString();
     this.records.set(
       runtimeKey(request.rootPath, request.slot),
-      JSON.stringify({ savedAt, state }),
+      JSON.stringify({ version: RUNTIME_SAVE_VERSION, savedAt, state }),
     );
     return { slot: request.slot, savedAt };
   }
@@ -223,7 +247,10 @@ export class BrowserProjectGateway implements ProjectGateway {
   async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
     const raw = this.records.get(runtimeKey(request.rootPath, request.slot));
     if (!raw) throw operationError("SAVE_NOT_FOUND", "セーブデータがありません。");
-    return assertRuntimeState(parseBrowserRuntimeSave(raw).state);
+    return this.assertRuntimeStateForProject(
+      request.rootPath,
+      parseBrowserRuntimeSave(raw).state,
+    );
   }
 
   async listRuntimeSaves(
@@ -237,7 +264,10 @@ export class BrowserProjectGateway implements ProjectGateway {
       if (!raw) return [];
       try {
         const saved = parseBrowserRuntimeSave(raw);
-        const state = assertRuntimeState(saved.state);
+        const state = this.assertRuntimeStateForProject(
+          request.rootPath,
+          saved.state,
+        );
         return [{
           slot,
           status: "ready",
@@ -312,6 +342,29 @@ export class BrowserProjectGateway implements ProjectGateway {
       throw operationError("CHAT_PROJECT_MISMATCH", "会話履歴は別のProjectのデータです。");
     }
   }
+
+  private assertRuntimeStateForProject(
+    rootPath: string,
+    input: unknown,
+  ): RuntimeState {
+    const raw = this.records.get(mainKey(rootPath));
+    if (!raw) {
+      throw operationError(
+        "PROJECT_NOT_FOUND",
+        "保存先のプロジェクトが見つかりません。",
+      );
+    }
+    const project = assertProject(JSON.parse(raw));
+    const state = assertRuntimeState(input);
+    const resumed = resumeRuntimeState(project, state);
+    if (!resumed.ok) {
+      throw operationError(
+        "INVALID_RUNTIME_STATE",
+        resumed.error.message,
+      );
+    }
+    return state;
+  }
 }
 
 export function normalizeProjectError(error: unknown): ProjectOperationError {
@@ -359,12 +412,14 @@ function parseBrowserRuntimeSave(raw: string): {
   state: unknown;
 } {
   const parsed = JSON.parse(raw) as {
+    version?: unknown;
     savedAt?: unknown;
     state?: unknown;
   };
   if (
     typeof parsed !== "object" ||
     parsed === null ||
+    parsed.version !== RUNTIME_SAVE_VERSION ||
     typeof parsed.savedAt !== "string" ||
     !parsed.savedAt.trim() ||
     !("state" in parsed)
@@ -406,6 +461,7 @@ export function assertRuntimeState(input: unknown): RuntimeState {
     (state.nodeIndex ?? -1) < 0 ||
     !isVariableRecord(state.variables) ||
     !Array.isArray(state.history) ||
+    !isRuntimePresentation(state.presentation) ||
     state.history.some(
       (entry) =>
         typeof entry !== "object" ||
@@ -419,6 +475,30 @@ export function assertRuntimeState(input: unknown): RuntimeState {
     throw operationError("INVALID_RUNTIME_STATE", "Runtime Stateの形式が不正です。");
   }
   return structuredClone(state as RuntimeState);
+}
+
+function isRuntimePresentation(
+  input: unknown,
+): input is RuntimeState["presentation"] {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return false;
+  }
+  const presentation = input as {
+    backgroundAssetId?: unknown;
+    bgmAssetId?: unknown;
+  };
+  const keys = Object.keys(presentation);
+  return (
+    keys.every((key) =>
+      ["backgroundAssetId", "bgmAssetId"].includes(key),
+    ) &&
+    (presentation.backgroundAssetId === undefined ||
+      (typeof presentation.backgroundAssetId === "string" &&
+        presentation.backgroundAssetId.trim().length > 0)) &&
+    (presentation.bgmAssetId === undefined ||
+      (typeof presentation.bgmAssetId === "string" &&
+        presentation.bgmAssetId.trim().length > 0))
+  );
 }
 
 export function assertRuntimeSaveSummaries(

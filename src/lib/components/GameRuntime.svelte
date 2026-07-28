@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import type {
     Asset,
     Project,
@@ -12,9 +12,11 @@
   import {
     advanceRuntime,
     chooseRuntimeChoice,
+    completeRuntimeStage,
     createRuntimeState,
     getRuntimeFrame,
     resumeRuntimeState,
+    type RuntimeFrame,
     type RuntimeResult,
   } from "../runtime/engine";
   import {
@@ -27,12 +29,25 @@
     decidePlayback,
     type RuntimePlaybackMode,
   } from "../runtime/playback";
+  import {
+    canCommitRuntimeAsset,
+    canCommitRuntimeStage,
+    canCommitRuntimeStageAfterUpdate,
+    isCurrentRuntimeBgmSource,
+    runRuntimeStageSideEffect,
+    RuntimeBgmPlaybackGuard,
+    RuntimeStageExecutionGuard,
+    runtimeStageExecutionKey,
+  } from "../runtime/stage-execution";
 
   export let project: Project;
 
   const gateway = createGameRuntimeGateway();
   const playerSettingsGateway = createPlayerSettingsGateway();
-  const pendingAssets = new Set<string>();
+  const pendingAssets = new Map<string, Promise<string>>();
+  const stageExecutionGuard = new RuntimeStageExecutionGuard();
+  const bgmPlaybackGuard = new RuntimeBgmPlaybackGuard();
+  const activeSeElements = new Set<HTMLAudioElement>();
 
   let runtimeState: RuntimeState | null = null;
   let runtimeMessage = "Startを押して物語を始めてください。";
@@ -50,6 +65,10 @@
   let documentHidden = false;
   let bgmElement: HTMLAudioElement | undefined;
   let voiceElement: HTMLAudioElement | undefined;
+  let stageProcessing = false;
+  let stageGeneration = 0;
+  let assetGeneration = 0;
+  let bgmElementGeneration = 0;
   let textTimer: ReturnType<typeof setInterval> | undefined;
   let playbackTimer: ReturnType<typeof setTimeout> | undefined;
   let playbackScheduleKey = "";
@@ -72,8 +91,10 @@
     frame?.type === "text" && frame.characterId
       ? project.characters.find((character) => character.id === frame.characterId)
       : undefined;
-  $: backgroundAsset = assetById(activeScene?.backgroundAssetId);
-  $: bgmAsset = assetById(activeScene?.bgmAssetId);
+  $: backgroundAsset = assetById(
+    runtimeState?.presentation.backgroundAssetId,
+  );
+  $: bgmAsset = assetById(runtimeState?.presentation.bgmAssetId);
   $: portraitAsset = resolvePortraitAsset();
   $: voiceAsset = frame?.type === "text" ? assetById(frame.voiceAssetId) : undefined;
   $: backgroundUrl = backgroundAsset ? assetUrls[backgroundAsset.id] : undefined;
@@ -88,7 +109,13 @@
   $: void ensureAsset(voiceAsset);
   $: syncDisplayedText(frame);
   $: if (bgmElement) bgmElement.volume = playerSettings.bgmVolume;
+  $: if (!bgmUrl) bgmPlaybackGuard.reset();
   $: if (voiceElement) voiceElement.volume = playerSettings.voiceVolume;
+  $: if (frame?.type === "stage" && runtimeState) {
+    void processRuntimeStage(frame, runtimeState);
+  } else {
+    stageExecutionGuard.leaveStage();
+  }
   $: syncPlaybackSchedule(
     frame,
     runtimeState,
@@ -143,12 +170,15 @@
     if (playerSettingsSaveTimer) clearTimeout(playerSettingsSaveTimer);
     if (readProgressSaveTimer) clearTimeout(readProgressSaveTimer);
     if (fullscreenVerificationTimer) clearTimeout(fullscreenVerificationTimer);
+    cancelStageProcessing();
+    resetRuntimeAssetLoads();
     void persistPlayerSettings();
     void persistReadProgress();
   });
 
   function startRuntime(): void {
     menuOpen = false;
+    cancelStageProcessing();
     acceptState(createRuntimeState(project), "物語を開始しました。");
   }
 
@@ -188,6 +218,10 @@
       runtimeMessage = "物語を開始してからセーブしてください。";
       return;
     }
+    if (stageProcessing || frame?.type === "stage") {
+      runtimeMessage = "演出処理が完了してからセーブしてください。";
+      return;
+    }
     saveBusy = true;
     try {
       const receipt = await gateway.saveProgress({
@@ -209,6 +243,10 @@
   }
 
   async function loadGameSlot(slot: string): Promise<void> {
+    if (stageProcessing || frame?.type === "stage") {
+      runtimeMessage = "演出処理が完了してからロードしてください。";
+      return;
+    }
     saveBusy = true;
     try {
       const loaded = await gateway.loadProgress({
@@ -218,6 +256,7 @@
       const resumed = resumeRuntimeState(project, loaded);
       if (!resumed.ok) throw resumed.error;
       mergeHistoryReadProgress(resumed.value);
+      cancelStageProcessing();
       runtimeState = resumed.value;
       runtimeMessage = `${saveSlotLabel(slot)}から再開しました。`;
       menuOpen = false;
@@ -263,6 +302,10 @@
   }
 
   function restart(): void {
+    if (stageProcessing || frame?.type === "stage") {
+      runtimeMessage = "演出処理が完了してから再開始してください。";
+      return;
+    }
     if (runtimeState && !window.confirm("現在の進行を破棄して最初から始めますか？")) return;
     runtimeLibraryTab = null;
     startRuntime();
@@ -536,16 +579,250 @@
   }
 
   async function ensureAsset(asset: Asset | undefined): Promise<void> {
-    if (!asset || assetUrls[asset.id] || pendingAssets.has(asset.id)) return;
-    pendingAssets.add(asset.id);
+    if (!asset) return;
+    const generation = assetGeneration;
+    const runtimeGeneration = stageGeneration;
     try {
-      const dataUrl = await gateway.loadAsset(asset.relativePath);
-      assetUrls = { ...assetUrls, [asset.id]: dataUrl };
-    } catch (error) {
-      runtimeMessage = `アセット「${asset.name}」を読み込めません: ${errorMessage(error)}`;
-    } finally {
-      pendingAssets.delete(asset.id);
+      await loadAssetUrl(asset);
+    } catch {
+      if (
+        canCommitRuntimeAsset(generation, assetGeneration) &&
+        runtimeGeneration === stageGeneration
+      ) {
+        runtimeMessage = `アセット「${asset.name}」を読み込めません。`;
+      }
     }
+  }
+
+  function loadAssetUrl(asset: Asset): Promise<string> {
+    const loaded = assetUrls[asset.id];
+    if (loaded) return Promise.resolve(loaded);
+    const pending = pendingAssets.get(asset.id);
+    if (pending) return pending;
+    const generation = assetGeneration;
+    let operation: Promise<string>;
+    operation = gateway
+      .loadAsset(asset.relativePath)
+      .then((dataUrl) => {
+        if (canCommitRuntimeAsset(generation, assetGeneration)) {
+          assetUrls = { ...assetUrls, [asset.id]: dataUrl };
+        }
+        return dataUrl;
+      })
+      .finally(() => {
+        if (pendingAssets.get(asset.id) === operation) {
+          pendingAssets.delete(asset.id);
+        }
+      });
+    pendingAssets.set(asset.id, operation);
+    return operation;
+  }
+
+  async function processRuntimeStage(
+    stageFrame: Extract<RuntimeFrame, { type: "stage" }>,
+    state: RuntimeState,
+  ): Promise<void> {
+    const key = runtimeStageExecutionKey(
+      stageFrame.sceneId,
+      stageFrame.nodeId,
+    );
+    if (!stageExecutionGuard.tryBegin(key)) return;
+    const generation = stageGeneration;
+    stageProcessing = true;
+    try {
+      const action = stageFrame.action;
+      if (action.type !== "bgm.stop" && action.assetId !== null) {
+        const asset = assetById(action.assetId);
+        if (!asset) {
+          warnStageIfCurrent(
+            generation,
+            key,
+            "演出アセットを利用できないため、演出を省略しました。",
+          );
+        } else {
+          try {
+            const url = await loadAssetUrl(asset);
+            if (action.type === "se.play") {
+              if (!stageEffectIsCurrent(generation, key)) {
+                return;
+              }
+              await playSe(url, generation);
+            }
+          } catch {
+            warnStageIfCurrent(
+              generation,
+              key,
+              "音声または画像を利用できないため、演出を省略しました。",
+            );
+          }
+        }
+      }
+      if (!(await canCommitRuntimeStageAfterUpdate(
+        tick,
+        () => ({
+          startedGeneration: generation,
+          currentGeneration: stageGeneration,
+          startedKey: key,
+          currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+        }),
+      ))) {
+        return;
+      }
+      acceptState(completeRuntimeStage(project, state));
+    } finally {
+      if (generation === stageGeneration) {
+        stageExecutionGuard.complete(key);
+        stageProcessing = false;
+      }
+    }
+  }
+
+  function currentStageKey(state: RuntimeState): string | null {
+    const current = getRuntimeFrame(project, state);
+    return current.ok && current.value.type === "stage"
+      ? runtimeStageExecutionKey(
+          current.value.sceneId,
+          current.value.nodeId,
+        )
+      : null;
+  }
+
+  function stageEffectIsCurrent(
+    generation: number,
+    key: string,
+  ): boolean {
+    return canCommitRuntimeStage({
+      startedGeneration: generation,
+      currentGeneration: stageGeneration,
+      startedKey: key,
+      currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+    });
+  }
+
+  function warnStageIfCurrent(
+    generation: number,
+    key: string,
+    message: string,
+  ): void {
+    runRuntimeStageSideEffect(
+      {
+        startedGeneration: generation,
+        currentGeneration: stageGeneration,
+        startedKey: key,
+        currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+      },
+      () => {
+        runtimeMessage = message;
+      },
+    );
+  }
+
+  function cancelStageProcessing(): void {
+    stageGeneration += 1;
+    bgmElementGeneration += 1;
+    stageExecutionGuard.cancel();
+    bgmPlaybackGuard.reset();
+    stageProcessing = false;
+    if (bgmElement) {
+      bgmElement.pause();
+      bgmElement.currentTime = 0;
+    }
+    for (const audio of activeSeElements) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+    activeSeElements.clear();
+  }
+
+  function resetRuntimeAssetLoads(): void {
+    assetGeneration += 1;
+    assetUrls = {};
+    pendingAssets.clear();
+  }
+
+  async function playSe(
+    url: string,
+    generation: number,
+  ): Promise<void> {
+    const audio = new Audio(url);
+    audio.volume = playerSettings.seVolume;
+    activeSeElements.add(audio);
+    const release = () => activeSeElements.delete(audio);
+    audio.addEventListener("ended", release, { once: true });
+    audio.addEventListener("error", () => {
+      release();
+      if (generation === stageGeneration) {
+        runtimeMessage =
+          "SEを再生できなかったため、演出を省略しました。";
+      }
+    }, { once: true });
+    try {
+      await audio.play();
+    } catch {
+      release();
+      throw new Error("SE playback rejected");
+    }
+  }
+
+  async function startBgm(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): Promise<void> {
+    if (!isCurrentBgmEvent(audio, assetId, url)) return;
+    const elementGeneration = bgmElementGeneration;
+    const key = `${assetId}\u0000${url}`;
+    if (!bgmPlaybackGuard.tryBegin(key)) return;
+    audio.volume = playerSettings.bgmVolume;
+    try {
+      await audio.play();
+      if (
+        elementGeneration !== bgmElementGeneration ||
+        !isCurrentBgmEvent(audio, assetId, url)
+      ) {
+        audio.pause();
+      }
+    } catch {
+      if (
+        elementGeneration === bgmElementGeneration &&
+        isCurrentBgmEvent(audio, assetId, url)
+      ) {
+        bgmPlaybackGuard.reset();
+        runtimeMessage =
+          "BGMを再生できませんでした。物語は続行できます。";
+      } else {
+        audio.pause();
+      }
+    }
+  }
+
+  function isCurrentBgmEvent(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): boolean {
+    const source = audio.currentSrc || audio.src;
+    return (
+      audio === bgmElement &&
+      source === url &&
+      isCurrentRuntimeBgmSource({
+        eventAssetId: assetId,
+        eventUrl: url,
+        currentAssetId: bgmAsset?.id,
+        currentUrl: bgmUrl,
+      })
+    );
+  }
+
+  function handleBgmError(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): void {
+    if (!isCurrentBgmEvent(audio, assetId, url)) return;
+    bgmPlaybackGuard.reset();
+    runtimeMessage =
+      "BGMを読み込めませんでした。物語は続行できます。";
   }
 
   function resolvePortraitAsset(): Asset | undefined {
@@ -677,22 +954,22 @@
       <div class="menu-backdrop" role="presentation" onclick={closeMenuFromBackdrop}>
         <div class="game-menu" role="dialog" aria-label="ゲームメニュー">
           <header><span>GAME MENU</span><button type="button" onclick={() => (menuOpen = false)}>×</button></header>
-          <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy}>
+          <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || stageProcessing || frame?.type === "stage"}>
             <strong>Quick Save</strong><span>現在の場面を保存</span>
           </button>
-          <button type="button" onclick={quickLoad} disabled={saveBusy}>
+          <button type="button" onclick={quickLoad} disabled={saveBusy || stageProcessing || frame?.type === "stage"}>
             <strong>Quick Load</strong><span>保存した場面から再開</span>
           </button>
-          <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={saveBusy}>
+          <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={saveBusy || stageProcessing || frame?.type === "stage"}>
             <strong>Save Slots</strong><span>8件の手動セーブを管理</span>
           </button>
-          <button type="button" onclick={() => void openRuntimeLibrary("load")} disabled={saveBusy}>
+          <button type="button" onclick={() => void openRuntimeLibrary("load")} disabled={saveBusy || stageProcessing || frame?.type === "stage"}>
             <strong>Load Slots</strong><span>保存した進行を一覧から選択</span>
           </button>
           <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>
             <strong>Backlog</strong><span>既読本文を最初から確認</span>
           </button>
-          <button type="button" onclick={restart}>
+          <button type="button" onclick={restart} disabled={stageProcessing || frame?.type === "stage"}>
             <strong>Restart</strong><span>物語を最初から始める</span>
           </button>
         </div>
@@ -700,9 +977,23 @@
     {/if}
   </div>
 
-  {#if bgmUrl}
-    <audio bind:this={bgmElement} src={bgmUrl} autoplay loop></audio>
-  {/if}
+  {#key `${bgmElementGeneration}\u0000${bgmAsset?.id ?? ""}\u0000${bgmUrl ?? ""}`}
+    {#if bgmUrl && bgmAsset}
+      <audio
+        bind:this={bgmElement}
+        src={bgmUrl}
+        loop
+        oncanplay={(event) =>
+          void startBgm(event.currentTarget, bgmAsset.id, bgmUrl)}
+        onerror={(event) =>
+          handleBgmError(
+            event.currentTarget as HTMLAudioElement,
+            bgmAsset.id,
+            bgmUrl,
+          )}
+      ></audio>
+    {/if}
+  {/key}
   {#key voicePlaybackKey}
     {#if voiceUrl}<audio bind:this={voiceElement} src={voiceUrl} autoplay></audio>{/if}
   {/key}
@@ -715,7 +1006,7 @@
     summaries={saveSummaries}
     initialTab={runtimeLibraryTab}
     busy={saveBusy}
-    canSave={true}
+    canSave={!stageProcessing && frame?.type !== "stage"}
     onclose={() => (runtimeLibraryTab = null)}
     onsave={saveGameSlot}
     onload={loadGameSlot}

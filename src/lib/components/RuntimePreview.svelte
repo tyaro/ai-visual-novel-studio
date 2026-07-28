@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import type {
+    Asset,
     Project,
     RuntimeSaveSummary,
     RuntimeState,
@@ -11,6 +12,7 @@
   import {
     advanceRuntime,
     chooseRuntimeChoice,
+    completeRuntimeStage,
     createRuntimeState,
     createRuntimeStateFromScene,
     getRuntimeFrame,
@@ -29,6 +31,16 @@
     decidePlayback,
     type RuntimePlaybackMode,
   } from "../runtime/playback";
+  import {
+    canCommitRuntimeAsset,
+    canCommitRuntimeStage,
+    canCommitRuntimeStageAfterUpdate,
+    isCurrentRuntimeBgmSource,
+    runRuntimeStageSideEffect,
+    RuntimeBgmPlaybackGuard,
+    RuntimeStageExecutionGuard,
+    runtimeStageExecutionKey,
+  } from "../runtime/stage-execution";
 
   export let project: Project;
   export let rootPath: string | null;
@@ -41,6 +53,10 @@
   } | null = null;
 
   const playerSettingsGateway = createPlayerSettingsGateway();
+  const stageExecutionGuard = new RuntimeStageExecutionGuard();
+  const bgmPlaybackGuard = new RuntimeBgmPlaybackGuard();
+  const pendingAssets = new Map<string, Promise<string>>();
+  const activeSeElements = new Set<HTMLAudioElement>();
 
   let runtimeState: RuntimeState | null = null;
   let runtimeRevision = "";
@@ -70,7 +86,14 @@
   let readProgressProjectId = "";
   let readProgressGeneration = 0;
   let runtimeSaveContext = "";
+  let runtimeProjectId = "";
   let handledScenePreviewRequestId = 0;
+  let assetGeneration = 0;
+  let stageProcessing = false;
+  let stageGeneration = 0;
+  let assetUrls: Record<string, string> = {};
+  let bgmElement: HTMLAudioElement | undefined;
+  let bgmElementGeneration = 0;
   let runtimeOrigin:
     | { type: "project" }
     | { type: "scene"; sceneId: string } = { type: "project" };
@@ -78,16 +101,31 @@
   $: {
     const nextSaveContext = `${project.id}:${project.updatedAt}:${rootPath ?? ""}`;
     if (nextSaveContext !== runtimeSaveContext) {
+      cancelStageProcessing();
+      resetRuntimeAssetContext();
       runtimeSaveContext = nextSaveContext;
       saveSummaries = [];
       runtimeLibraryTab = null;
     }
   }
   $: if (runtimeState && runtimeRevision !== project.updatedAt) {
+    cancelStageProcessing();
     runtimeState = null;
     runtimeRevision = project.updatedAt;
     runtimeOrigin = { type: "project" };
     runtimeMessage = "Projectが変更されたためプレビューをリセットしました。";
+  }
+  $: if (project.id !== runtimeProjectId) {
+    const hadProject = Boolean(runtimeProjectId);
+    cancelStageProcessing();
+    runtimeProjectId = project.id;
+    runtimeState = null;
+    runtimeRevision = project.updatedAt;
+    runtimeOrigin = { type: "project" };
+    if (hadProject) {
+      runtimeMessage =
+        "Projectが切り替わったためプレビューをリセットしました。";
+    }
   }
   $: if (
     scenePreviewRequest &&
@@ -100,9 +138,12 @@
   $: activeSceneId = runtimeState?.currentSceneId ?? project.story.startSceneId;
   $: activeScene = project.story.scenes.find((scene) => scene.id === activeSceneId);
   $: backgroundAsset = project.assets.find(
-    (asset) => asset.id === activeScene?.backgroundAssetId,
+    (asset) => asset.id === runtimeState?.presentation.backgroundAssetId,
   );
   $: backgroundUrl = backgroundAsset ? thumbnails[backgroundAsset.id] : undefined;
+  $: bgmAsset = assetById(runtimeState?.presentation.bgmAssetId);
+  $: bgmUrl = bgmAsset ? assetUrls[bgmAsset.id] : undefined;
+  $: void ensureAudioAsset(bgmAsset);
   $: speaker =
     frame?.type === "text" && frame.characterId
       ? project.characters.find((character) => character.id === frame.characterId)?.name
@@ -121,6 +162,13 @@
     readProgressDirty = false;
     readProgressRevision = 0;
     void refreshReadProgress(project.id);
+  }
+  $: if (bgmElement) bgmElement.volume = playerSettings.bgmVolume;
+  $: if (!bgmUrl) bgmPlaybackGuard.reset();
+  $: if (frame?.type === "stage" && runtimeState) {
+    void processRuntimeStage(frame, runtimeState);
+  } else {
+    stageExecutionGuard.leaveStage();
   }
   $: syncPlaybackSchedule(
     frame,
@@ -169,11 +217,14 @@
     if (playerSettingsSaveTimer) clearTimeout(playerSettingsSaveTimer);
     if (readProgressSaveTimer) clearTimeout(readProgressSaveTimer);
     if (fullscreenVerificationTimer) clearTimeout(fullscreenVerificationTimer);
+    cancelStageProcessing();
+    resetRuntimeAssetContext();
     void persistPlayerSettings();
     void persistReadProgress();
   });
 
   function startRuntime(): void {
+    cancelStageProcessing();
     if (acceptState(createRuntimeState(project), "開始SceneからRuntimeを開始しました。")) {
       runtimeOrigin = { type: "project" };
     }
@@ -183,6 +234,7 @@
     requestId: number;
     sceneId: string;
   }): void {
+    cancelStageProcessing();
     handledScenePreviewRequestId = request.requestId;
     const scene = project.story.scenes.find(
       (candidate) => candidate.id === request.sceneId,
@@ -249,6 +301,10 @@
       onnotify("先にRuntimeを開始してください。", "error");
       return;
     }
+    if (stageProcessing || frame?.type === "stage") {
+      onnotify("演出処理が完了してからセーブしてください。", "error");
+      return;
+    }
     if (!rootPath) {
       onnotify("Runtimeを保存するには、先にProjectを新規作成または開いてください。", "error");
       return;
@@ -281,12 +337,17 @@
       onnotify("Runtimeをロードするには、先にProjectを新規作成または開いてください。", "error");
       return;
     }
+    if (stageProcessing || frame?.type === "stage") {
+      onnotify("演出処理が完了してからロードしてください。", "error");
+      return;
+    }
     saveBusy = true;
     try {
       const loaded = await gateway.loadRuntimeState({ rootPath, slot });
       const resumed = resumeRuntimeState(project, loaded);
       if (!resumed.ok) throw resumed.error;
       mergeHistoryReadProgress(resumed.value);
+      cancelStageProcessing();
       runtimeState = resumed.value;
       runtimeRevision = project.updatedAt;
       runtimeOrigin = { type: "project" };
@@ -345,6 +406,7 @@
   }
 
   function resetRuntime(): void {
+    cancelStageProcessing();
     runtimeState = null;
     runtimeRevision = project.updatedAt;
     runtimeOrigin = { type: "project" };
@@ -585,6 +647,276 @@
     return operation;
   }
 
+  async function ensureAudioAsset(asset: Asset | undefined): Promise<void> {
+    if (!asset || !rootPath) return;
+    const generation = assetGeneration;
+    const runtimeGeneration = stageGeneration;
+    try {
+      await loadAssetUrl(asset);
+    } catch {
+      if (
+        canCommitRuntimeAsset(generation, assetGeneration) &&
+        runtimeGeneration === stageGeneration
+      ) {
+        runtimeMessage = `音声アセット「${asset.name}」を読み込めません。`;
+      }
+    }
+  }
+
+  function loadAssetUrl(asset: Asset): Promise<string> {
+    const loaded = assetUrls[asset.id];
+    if (loaded) return Promise.resolve(loaded);
+    const pending = pendingAssets.get(asset.id);
+    if (pending) return pending;
+    if (!rootPath) {
+      return Promise.reject(new Error("Project is not saved"));
+    }
+    const generation = assetGeneration;
+    let operation: Promise<string>;
+    operation = gateway
+      .loadProjectAsset(rootPath, asset.relativePath)
+      .then((dataUrl) => {
+        if (canCommitRuntimeAsset(generation, assetGeneration)) {
+          assetUrls = { ...assetUrls, [asset.id]: dataUrl };
+        }
+        return dataUrl;
+      })
+      .finally(() => {
+        if (pendingAssets.get(asset.id) === operation) {
+          pendingAssets.delete(asset.id);
+        }
+      });
+    pendingAssets.set(asset.id, operation);
+    return operation;
+  }
+
+  async function processRuntimeStage(
+    stageFrame: Extract<RuntimeFrame, { type: "stage" }>,
+    state: RuntimeState,
+  ): Promise<void> {
+    const key = runtimeStageExecutionKey(
+      stageFrame.sceneId,
+      stageFrame.nodeId,
+    );
+    if (!stageExecutionGuard.tryBegin(key)) return;
+    const generation = stageGeneration;
+    stageProcessing = true;
+    try {
+      const action = stageFrame.action;
+      if (action.type !== "bgm.stop" && action.assetId !== null) {
+        const asset = assetById(action.assetId);
+        if (!asset) {
+          warnStageIfCurrent(
+            generation,
+            key,
+            "演出アセットを利用できないため、演出を省略しました。",
+          );
+        } else if (action.type === "background.set") {
+          if (!thumbnails[asset.id]) {
+            warnStageIfCurrent(
+              generation,
+              key,
+              "背景を表示できないため、演出を省略しました。",
+            );
+          }
+        } else {
+          try {
+            const url = await loadAssetUrl(asset);
+            if (action.type === "se.play") {
+              if (!stageEffectIsCurrent(generation, key)) {
+                return;
+              }
+              await playSe(url, generation);
+            }
+          } catch {
+            warnStageIfCurrent(
+              generation,
+              key,
+              "音声を利用できないため、演出を省略しました。",
+            );
+          }
+        }
+      }
+      if (!(await canCommitRuntimeStageAfterUpdate(
+        tick,
+        () => ({
+          startedGeneration: generation,
+          currentGeneration: stageGeneration,
+          startedKey: key,
+          currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+        }),
+      ))) {
+        return;
+      }
+      acceptState(completeRuntimeStage(project, state));
+    } finally {
+      if (generation === stageGeneration) {
+        stageExecutionGuard.complete(key);
+        stageProcessing = false;
+      }
+    }
+  }
+
+  function currentStageKey(state: RuntimeState): string | null {
+    const current = getRuntimeFrame(project, state);
+    return current.ok && current.value.type === "stage"
+      ? runtimeStageExecutionKey(
+          current.value.sceneId,
+          current.value.nodeId,
+        )
+      : null;
+  }
+
+  function stageEffectIsCurrent(
+    generation: number,
+    key: string,
+  ): boolean {
+    return canCommitRuntimeStage({
+      startedGeneration: generation,
+      currentGeneration: stageGeneration,
+      startedKey: key,
+      currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+    });
+  }
+
+  function warnStageIfCurrent(
+    generation: number,
+    key: string,
+    message: string,
+  ): void {
+    runRuntimeStageSideEffect(
+      {
+        startedGeneration: generation,
+        currentGeneration: stageGeneration,
+        startedKey: key,
+        currentKey: runtimeState ? currentStageKey(runtimeState) : null,
+      },
+      () => warnStage(message),
+    );
+  }
+
+  function cancelStageProcessing(): void {
+    stageGeneration += 1;
+    bgmElementGeneration += 1;
+    stageExecutionGuard.cancel();
+    bgmPlaybackGuard.reset();
+    stageProcessing = false;
+    if (bgmElement) {
+      bgmElement.pause();
+      bgmElement.currentTime = 0;
+    }
+    for (const audio of activeSeElements) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+    activeSeElements.clear();
+  }
+
+  function resetRuntimeAssetContext(): void {
+    assetGeneration += 1;
+    assetUrls = {};
+    pendingAssets.clear();
+    bgmPlaybackGuard.reset();
+    bgmElementGeneration += 1;
+    if (bgmElement) {
+      bgmElement.pause();
+      bgmElement.currentTime = 0;
+    }
+  }
+
+  function warnStage(message: string): void {
+    runtimeMessage = message;
+    onnotify(message, "error");
+  }
+
+  async function playSe(
+    url: string,
+    generation: number,
+  ): Promise<void> {
+    const audio = new Audio(url);
+    audio.volume = playerSettings.seVolume;
+    activeSeElements.add(audio);
+    const release = () => activeSeElements.delete(audio);
+    audio.addEventListener("ended", release, { once: true });
+    audio.addEventListener("error", () => {
+      release();
+      if (generation === stageGeneration) {
+        warnStage("SEを再生できなかったため、演出を省略しました。");
+      }
+    }, { once: true });
+    try {
+      await audio.play();
+    } catch {
+      release();
+      throw new Error("SE playback rejected");
+    }
+  }
+
+  async function startBgm(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): Promise<void> {
+    if (!isCurrentBgmEvent(audio, assetId, url)) return;
+    const elementGeneration = bgmElementGeneration;
+    const key = `${assetId}\u0000${url}`;
+    if (!bgmPlaybackGuard.tryBegin(key)) return;
+    audio.volume = playerSettings.bgmVolume;
+    try {
+      await audio.play();
+      if (
+        elementGeneration !== bgmElementGeneration ||
+        !isCurrentBgmEvent(audio, assetId, url)
+      ) {
+        audio.pause();
+      }
+    } catch {
+      if (
+        elementGeneration === bgmElementGeneration &&
+        isCurrentBgmEvent(audio, assetId, url)
+      ) {
+        bgmPlaybackGuard.reset();
+        warnStage("BGMを再生できませんでした。物語は続行できます。");
+      } else {
+        audio.pause();
+      }
+    }
+  }
+
+  function isCurrentBgmEvent(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): boolean {
+    const source = audio.currentSrc || audio.src;
+    return (
+      audio === bgmElement &&
+      source === url &&
+      isCurrentRuntimeBgmSource({
+        eventAssetId: assetId,
+        eventUrl: url,
+        currentAssetId: bgmAsset?.id,
+        currentUrl: bgmUrl,
+      })
+    );
+  }
+
+  function handleBgmError(
+    audio: HTMLAudioElement,
+    assetId: string,
+    url: string,
+  ): void {
+    if (!isCurrentBgmEvent(audio, assetId, url)) return;
+    bgmPlaybackGuard.reset();
+    warnStage("BGMを読み込めませんでした。物語は続行できます。");
+  }
+
+  function assetById(assetId: string | undefined): Asset | undefined {
+    return assetId
+      ? project.assets.find((asset) => asset.id === assetId)
+      : undefined;
+  }
+
   function errorMessage(error: unknown): string {
     if (typeof error === "object" && error !== null && "message" in error) {
       return String(error.message);
@@ -663,6 +995,10 @@
             <p>{frame.text || "（テキスト未入力）"}</p>
             <span class="continue-mark">◆</span>
           </button>
+        {:else if frame?.type === "stage"}
+          <div class="ready-card">
+            <span>♬</span><strong>演出を処理中</strong><p>背景と音声を準備しています。</p>
+          </div>
         {:else}
           <div class="ready-card">
             <span>✦</span><strong>Runtime Preview</strong><p>開始シーンから分岐と変数操作を試せます。</p>
@@ -694,9 +1030,9 @@
         ontogglefullscreen={toggleFullscreen}
         onpanelchange={(open) => (playerPanelOpen = open)}
       />
-      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene"}>Save</button>
-      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene"}>Load</button>
-      <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={!rootPath || saveBusy}>Slots</button>
+      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Save</button>
+      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Load</button>
+      <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={!rootPath || saveBusy || stageProcessing || frame?.type === "stage"}>Slots</button>
       <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>Backlog</button>
       <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
     </div>
@@ -722,6 +1058,24 @@
   </div>
 </section>
 
+{#key `${bgmElementGeneration}\u0000${bgmAsset?.id ?? ""}\u0000${bgmUrl ?? ""}`}
+  {#if bgmUrl && bgmAsset}
+    <audio
+      bind:this={bgmElement}
+      src={bgmUrl}
+      loop
+      oncanplay={(event) =>
+        void startBgm(event.currentTarget, bgmAsset.id, bgmUrl)}
+      onerror={(event) =>
+        handleBgmError(
+          event.currentTarget as HTMLAudioElement,
+          bgmAsset.id,
+          bgmUrl,
+        )}
+    ></audio>
+  {/if}
+{/key}
+
 {#if runtimeLibraryTab}
   <RuntimeLibrary
     {project}
@@ -729,7 +1083,7 @@
     summaries={saveSummaries}
     initialTab={runtimeLibraryTab}
     busy={saveBusy}
-    canSave={runtimeOrigin.type === "project"}
+    canSave={runtimeOrigin.type === "project" && !stageProcessing && frame?.type !== "stage"}
     onclose={() => (runtimeLibraryTab = null)}
     onsave={saveRuntimeSlot}
     onload={loadRuntimeSlot}
@@ -743,6 +1097,7 @@
   .preview-tools { display: flex; align-items: center; gap: 10px; color: #777a89; font-size: 9px; }
   .runtime-pill { padding: 4px 7px; border: 1px solid var(--line); border-radius: 99px; color: #727583; font-size: 7px; letter-spacing: .12em; }
   .runtime-pill.running { color: #a9e1c4; border-color: rgba(105,210,157,.28); background: rgba(76,163,119,.08); }
+  audio { display: none; }
   .preview-frame { margin: 22px 26px 0; border: 1px solid rgba(255,255,255,.11); border-radius: 11px; overflow: hidden; background: #0b0c11; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
   .preview-frame:fullscreen { width: 100vw; height: 100vh; margin: 0; border: 0; border-radius: 0; background: #0b0c11; }
   .preview-frame:fullscreen .stage { min-height: calc(100vh - 45px); }

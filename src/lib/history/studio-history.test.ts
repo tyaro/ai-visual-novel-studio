@@ -209,4 +209,43 @@ describe("studio edit history", () => {
     expect(history.undo[0].id).toBe("history-5");
     expect(history.undo[STUDIO_HISTORY_LIMIT - 1].id).toBe("history-104");
   });
+
+  it("undoes and redoes a Stage Node applied through Scene upsert", () => {
+    const project = structuredClone(sampleProject);
+    const bible = createEmptyStoryBible(project.id, createdAt);
+    const scene = structuredClone(project.story.scenes[0]);
+    scene.nodes.unshift({
+      id: "stage-clear-background",
+      type: "stage",
+      action: { type: "background.set", assetId: null },
+    });
+    const applied = applyProjectCommand(
+      project,
+      { type: "story.scene.upsert", payload: scene },
+      createdAt,
+    );
+    if (!applied.ok) throw new Error(applied.error.message);
+    const recorded = recordStudioEdit(
+      createStudioEditHistory(),
+      "演出Nodeを追加",
+      createStudioSnapshot(project, bible),
+      createStudioSnapshot(applied.project, bible),
+      { id: "history-stage", createdAt },
+    );
+    if (!recorded.recorded) throw new Error("履歴が作成されませんでした。");
+
+    const undone = undoStudioEdit(recorded.history);
+    if (!undone.applied) throw new Error("Undoできませんでした。");
+    expect(undone.snapshot.project.story.scenes[0].nodes[0].type).toBe(
+      "narration",
+    );
+
+    const redone = redoStudioEdit(undone.history);
+    if (!redone.applied) throw new Error("Redoできませんでした。");
+    expect(redone.snapshot.project.story.scenes[0].nodes[0]).toEqual({
+      id: "stage-clear-background",
+      type: "stage",
+      action: { type: "background.set", assetId: null },
+    });
+  });
 });

@@ -295,6 +295,49 @@ mod tests {
     }
 
     #[test]
+    fn collects_se_assets_into_the_portable_game_package() {
+        let (directory, root, mut project) = prepare_project();
+        fs::create_dir_all(root.join("assets/se")).unwrap();
+        fs::write(root.join("assets/se/chime.ogg"), b"fake-ogg").unwrap();
+        project.assets.push(Asset {
+            id: "asset-se".to_string(),
+            asset_type: AssetType::Se,
+            name: "チャイム".to_string(),
+            relative_path: "assets/se/chime.ogg".to_string(),
+            thumbnail_relative_path: None,
+            media_type: Some("audio/ogg".to_string()),
+            width: None,
+            height: None,
+            duration_ms: Some(500),
+        });
+        fs::write(
+            root.join(PROJECT_FILE_NAME),
+            format!("{}\n", serde_json::to_string_pretty(&project).unwrap()),
+        )
+        .unwrap();
+        let output = directory.path().join("output");
+        fs::create_dir(&output).unwrap();
+        let runtime = directory.path().join("runtime.exe");
+        fs::write(&runtime, b"runtime").unwrap();
+
+        let receipt = build_windows_game_with_executable(
+            BuildWindowsGameRequest {
+                root_path: path_string(&root),
+                output_parent: path_string(&output),
+            },
+            &runtime,
+        )
+        .unwrap();
+
+        let package = PathBuf::from(&receipt.output_path);
+        assert_eq!(
+            fs::read(package.join("game/assets/se/chime.ogg")).unwrap(),
+            b"fake-ogg"
+        );
+        assert_eq!(receipt.asset_count, 2);
+    }
+
+    #[test]
     fn uses_a_new_directory_instead_of_overwriting_a_previous_build() {
         let (directory, root, _) = prepare_project();
         let output = directory.path().join("output");

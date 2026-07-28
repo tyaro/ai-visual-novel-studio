@@ -237,4 +237,24 @@ describe("inspectProject", () => {
     expect(ids).not.toContain("story.scene.no-ending-path:scene-start");
     expect(ids).not.toContain("story.scene.no-ending-path:scene-implicit");
   });
+
+  it("reports an invalid Stage Asset as a build-blocking error", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift({
+      id: "stage-invalid-se",
+      type: "stage",
+      action: {
+        type: "se.play",
+        assetId: "asset-akari-prologue-voice",
+      },
+    });
+
+    expect(inspectProject(project)).toContainEqual(
+      expect.objectContaining({
+        id: "asset.stage.invalid:scene-prologue:stage-invalid-se",
+        severity: "error",
+        category: "asset",
+      }),
+    );
+  });
 });

@@ -1,5 +1,6 @@
 import type { RuntimeSaveSummary } from "../domain/types";
 
+export const RUNTIME_SAVE_VERSION = 2;
 export const QUICK_SAVE_SLOT = "quick";
 
 export const MANUAL_SAVE_SLOTS = Array.from(

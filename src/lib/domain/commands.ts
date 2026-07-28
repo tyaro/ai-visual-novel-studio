@@ -605,6 +605,11 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
       }
     }
 
+    if (node.type === "stage") {
+      const actionError = validateStageAction(project, node.action);
+      if (actionError) return actionError;
+    }
+
     if (
       node.type === "jump" &&
       !project.story.scenes.some((candidate) => candidate.id === node.targetSceneId)
@@ -631,6 +636,90 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
     }
   }
   return null;
+}
+
+function validateStageAction(
+  project: Project,
+  input: unknown,
+): CommandError | null {
+  if (
+    typeof input !== "object" ||
+    input === null ||
+    Array.isArray(input)
+  ) {
+    return invalidError("Stage Nodeの演出形式が不正です。");
+  }
+  const action = input as Record<string, unknown>;
+  if (typeof action.type !== "string") {
+    return invalidError("Stage Nodeの演出種別が不正です。");
+  }
+  if (action.type === "bgm.stop") {
+    return hasExactKeys(action, ["type"])
+      ? null
+      : invalidError("BGM停止演出に未対応の値が含まれています。");
+  }
+  if (action.type === "background.set") {
+    if (
+      !hasExactKeys(action, ["type", "assetId"]) ||
+      (action.assetId !== null && typeof action.assetId !== "string")
+    ) {
+      return invalidError("背景演出の形式が不正です。");
+    }
+    if (
+      action.assetId !== null &&
+      (isBlank(action.assetId) ||
+        !project.assets.some(
+          (asset) =>
+            asset.id === action.assetId &&
+            asset.type === "background",
+        ))
+    ) {
+      return invalidError(
+        "Stage Nodeの背景アセットが存在しないか、種別が一致しません。",
+      );
+    }
+    return null;
+  }
+  if (action.type === "bgm.play" || action.type === "se.play") {
+    if (
+      !hasExactKeys(action, ["type", "assetId"]) ||
+      typeof action.assetId !== "string" ||
+      isBlank(action.assetId)
+    ) {
+      return invalidError(
+        action.type === "bgm.play"
+          ? "BGM演出の形式が不正です。"
+          : "SE演出の形式が不正です。",
+      );
+    }
+    const expectedType = action.type === "bgm.play" ? "bgm" : "se";
+    if (
+      !project.assets.some(
+        (asset) =>
+          asset.id === action.assetId && asset.type === expectedType,
+      )
+    ) {
+      return invalidError(
+        action.type === "bgm.play"
+          ? "Stage NodeのBGMアセットが存在しないか、種別が一致しません。"
+          : "Stage NodeのSEアセットが存在しないか、種別が一致しません。",
+      );
+    }
+    return null;
+  }
+  return invalidError("Stage Nodeの演出種別が不正です。");
+}
+
+function hasExactKeys(
+  input: Record<string, unknown>,
+  expected: string[],
+): boolean {
+  const keys = Object.keys(input).sort();
+  const sortedExpected = [...expected].sort();
+  return (
+    keys.length === sortedExpected.length &&
+    keys.every((key, index) => key === sortedExpected[index])
+  );
 }
 
 function validateConditionExpression(

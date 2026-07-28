@@ -6,7 +6,7 @@ import {
   assertRuntimeState,
   isTauriRuntime,
 } from "../project/gateway";
-import { RUNTIME_SAVE_SLOTS } from "./saves";
+import { RUNTIME_SAVE_SLOTS, RUNTIME_SAVE_VERSION } from "./saves";
 import type {
   GameProgressLoadRequest,
   GameProgressListRequest,
@@ -77,6 +77,7 @@ class TauriGameRuntimeGateway implements GameRuntimeGateway {
 }
 
 interface BrowserGameSave {
+  version: number;
   savedAt: string;
   state: RuntimeState;
 }
@@ -93,6 +94,7 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
   ): Promise<GameProgressReceipt> {
     const savedAt = new Date().toISOString();
     browserGameSaves.set(gameSaveKey(request.projectId, request.slot), {
+      version: RUNTIME_SAVE_VERSION,
       savedAt,
       state: assertRuntimeState(request.state),
     });
@@ -106,6 +108,9 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
       gameSaveKey(request.projectId, request.slot),
     );
     if (!saved) throw new Error("セーブデータがありません。");
+    if (saved.version !== RUNTIME_SAVE_VERSION) {
+      throw new Error("このセーブデータのversionは読み込めません。");
+    }
     return structuredClone(saved.state);
   }
 
@@ -116,7 +121,7 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
       const saved = browserGameSaves.get(
         gameSaveKey(request.projectId, slot),
       );
-      return saved
+      return saved?.version === RUNTIME_SAVE_VERSION
         ? [{
             slot,
             status: "ready",
@@ -124,7 +129,13 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
             currentSceneId: saved.state.currentSceneId,
             historyCount: saved.state.history.length,
           }]
-        : [];
+        : saved
+          ? [{
+              slot,
+              status: "invalid",
+              errorMessage: "セーブデータの形式が不正です。",
+            }]
+          : [];
     });
   }
 

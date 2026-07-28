@@ -78,6 +78,11 @@ async fn load_asset_thumbnail(root_path: String, relative_path: String) -> Comma
 }
 
 #[tauri::command]
+async fn load_project_asset(root_path: String, relative_path: String) -> CommandResult<String> {
+    run_blocking(move || storage::load_project_asset(root_path, relative_path)).await
+}
+
+#[tauri::command]
 async fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<RuntimeSaveReceipt> {
     run_blocking(move || storage::save_runtime_state(request)).await
 }
@@ -240,6 +245,7 @@ pub fn run() {
             discard_recovery,
             import_asset,
             load_asset_thumbnail,
+            load_project_asset,
             save_runtime_state,
             load_runtime_state,
             list_runtime_saves,

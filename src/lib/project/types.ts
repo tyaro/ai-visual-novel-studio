@@ -101,6 +101,7 @@ export interface ProjectGateway {
   discardRecovery(rootPath: string): Promise<void>;
   importAsset(request: ImportAssetRequest): Promise<ImportedAsset>;
   loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
+  loadProjectAsset(rootPath: string, relativePath: string): Promise<string>;
   saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt>;
   loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState>;
   listRuntimeSaves(request: RuntimeSaveListRequest): Promise<RuntimeSaveSummary[]>;

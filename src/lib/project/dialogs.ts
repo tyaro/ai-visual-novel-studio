@@ -49,5 +49,8 @@ function assetFilter(assetType: AssetType): { name: string; extensions: string[]
   if (assetType === "bgm") {
     return { name: "BGM", extensions: ["mp3", "ogg", "wav", "flac"] };
   }
+  if (assetType === "se") {
+    return { name: "SE", extensions: ["mp3", "ogg", "wav", "flac", "m4a"] };
+  }
   return { name: "Voice", extensions: ["mp3", "ogg", "wav", "flac", "m4a"] };
 }

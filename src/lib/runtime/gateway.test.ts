@@ -19,6 +19,7 @@ describe("runtime launch gateway", () => {
           text: "約束を思い出した。",
         },
       ],
+      presentation: {},
     };
 
     await gateway.saveProgress({

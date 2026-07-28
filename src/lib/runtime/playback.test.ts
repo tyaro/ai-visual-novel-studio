@@ -12,6 +12,7 @@ const state: RuntimeState = {
   nodeIndex: 0,
   variables: {},
   history: [],
+  presentation: {},
 };
 const frame: RuntimeFrame = {
   type: "text",

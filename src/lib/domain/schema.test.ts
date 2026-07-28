@@ -69,4 +69,52 @@ describe("Project JSON Schema", () => {
     delete input.assets[0].relativePath;
     expect(parseProject(input)).toMatchObject({ ok: false });
   });
+
+  it("accepts SE Assets and the four strict Stage Action shapes", () => {
+    const input = structuredClone(sampleProject);
+    input.assets.push({
+      id: "asset-se",
+      type: "se",
+      name: "SE",
+      relativePath: "assets/se/chime.ogg",
+    });
+    input.story.scenes[0].nodes.unshift(
+      {
+        id: "stage-clear",
+        type: "stage",
+        action: { type: "background.set", assetId: null },
+      },
+      {
+        id: "stage-bgm",
+        type: "stage",
+        action: {
+          type: "bgm.play",
+          assetId: "asset-akari-prologue-voice",
+        },
+      },
+      {
+        id: "stage-stop",
+        type: "stage",
+        action: { type: "bgm.stop" },
+      },
+      {
+        id: "stage-se",
+        type: "stage",
+        action: { type: "se.play", assetId: "asset-se" },
+      },
+    );
+    expect(parseProject(input)).toMatchObject({ ok: true });
+
+    const malformed = structuredClone(input) as unknown as {
+      story: {
+        scenes: Array<{
+          nodes: Array<Record<string, unknown>>;
+        }>;
+      };
+    };
+    malformed.story.scenes[0].nodes[0].action = {
+      type: "background.set",
+    };
+    expect(parseProject(malformed)).toMatchObject({ ok: false });
+  });
 });

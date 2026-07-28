@@ -36,7 +36,7 @@ const MAX_STORY_BIBLE_LONG_TEXT_CHARS: usize = 20_000;
 const MAX_STORY_BIBLE_TAGS: usize = 20;
 const MAX_STORY_BIBLE_TAG_CHARS: usize = 40;
 const MAX_STORY_BIBLE_BYTES: u64 = 4 * 1024 * 1024;
-const RUNTIME_SAVE_VERSION: u32 = 1;
+const RUNTIME_SAVE_VERSION: u32 = 2;
 pub(crate) const MAX_RUNTIME_SAVE_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const RUNTIME_SAVE_SLOTS: [&str; 9] = [
     "quick", "save-1", "save-2", "save-3", "save-4", "save-5", "save-6", "save-7", "save-8",
@@ -269,6 +269,11 @@ struct RuntimeSaveEnvelope {
     project_id: String,
     saved_at: String,
     state: RuntimeState,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuntimeSaveEnvelopeHeader {
+    version: u32,
 }
 
 pub fn create_project(request: CreateProjectRequest) -> CommandResult<ProjectSession> {
@@ -538,6 +543,78 @@ pub fn load_asset_thumbnail(root_path: String, relative_path: String) -> Command
     Ok(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
 }
 
+pub fn load_project_asset(root_path: String, relative_path: String) -> CommandResult<String> {
+    if !is_safe_relative_path(&relative_path) || !relative_path.starts_with("assets/") {
+        return Err(CommandError::new(
+            "PROJECT_ASSET_PATH",
+            "Project Assetにはassets内の安全な相対パスを指定してください。",
+        ));
+    }
+
+    let root = project_root_from_input(Path::new(&root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    let asset = project
+        .assets
+        .iter()
+        .find(|asset| asset.relative_path == relative_path)
+        .ok_or_else(|| {
+            CommandError::new(
+                "PROJECT_ASSET_UNREGISTERED",
+                "Projectに登録されていないAssetは読み込めません。",
+            )
+        })?;
+    let root_canonical = root
+        .canonicalize()
+        .map_err(|_| CommandError::new("PROJECT_ASSET_READ", "Project Assetを読み込めません。"))?;
+    let asset_canonical = root
+        .join(&relative_path)
+        .canonicalize()
+        .map_err(|_| CommandError::new("PROJECT_ASSET_READ", "Project Assetを読み込めません。"))?;
+    if !asset_canonical.starts_with(&root_canonical) || !asset_canonical.is_file() {
+        return Err(CommandError::new(
+            "PROJECT_ASSET_PATH",
+            "Project外のAssetは読み込めません。",
+        ));
+    }
+
+    let metadata = fs::metadata(&asset_canonical)
+        .map_err(|_| CommandError::new("PROJECT_ASSET_READ", "Project Assetを読み込めません。"))?;
+    let size_limit = if matches!(
+        asset.asset_type,
+        AssetType::Background | AssetType::Character
+    ) {
+        MAX_IMAGE_BYTES
+    } else {
+        MAX_AUDIO_BYTES
+    };
+    if metadata.len() > size_limit {
+        return Err(CommandError::new(
+            "PROJECT_ASSET_TOO_LARGE",
+            "Project Assetのサイズが上限を超えています。",
+        ));
+    }
+    let bytes = fs::read(&asset_canonical)
+        .map_err(|_| CommandError::new("PROJECT_ASSET_READ", "Project Assetを読み込めません。"))?;
+    let detected_media_type = infer::get(&bytes)
+        .map(|kind| kind.mime_type().to_string())
+        .or_else(|| asset.media_type.clone())
+        .unwrap_or_else(|| {
+            mime_guess::from_path(&relative_path)
+                .first_or_octet_stream()
+                .essence_str()
+                .to_string()
+        });
+    let media_type = normalize_browser_media_type(detected_media_type);
+    if !media_type.starts_with("image/") && !media_type.starts_with("audio/") {
+        return Err(CommandError::new(
+            "PROJECT_ASSET_MEDIA_TYPE",
+            "Project Assetの形式を読み込めません。",
+        ));
+    }
+
+    Ok(format!("data:{media_type};base64,{}", BASE64.encode(bytes)))
+}
+
 pub fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<RuntimeSaveReceipt> {
     validate_runtime_slot(&request.slot)?;
     let root = project_root_from_input(Path::new(&request.root_path))?;
@@ -585,18 +662,24 @@ pub fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<RuntimeS
     }
     let bytes =
         fs::read(&path).map_err(|error| CommandError::io("Runtime Saveを読み込めません", error))?;
+    let header: RuntimeSaveEnvelopeHeader = serde_json::from_slice(&bytes).map_err(|error| {
+        CommandError::new(
+            "RUNTIME_SAVE_JSON",
+            format!("Runtime Saveの形式が不正です: {error}"),
+        )
+    })?;
+    if header.version != RUNTIME_SAVE_VERSION {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_VERSION",
+            format!("Runtime Save version {} は未対応です。", header.version),
+        ));
+    }
     let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
         CommandError::new(
             "RUNTIME_SAVE_JSON",
             format!("Runtime Saveの形式が不正です: {error}"),
         )
     })?;
-    if envelope.version != RUNTIME_SAVE_VERSION {
-        return Err(CommandError::new(
-            "RUNTIME_SAVE_VERSION",
-            format!("Runtime Save version {} は未対応です。", envelope.version),
-        ));
-    }
     if envelope.project_id != project.id {
         return Err(CommandError::new(
             "RUNTIME_PROJECT_MISMATCH",
@@ -658,15 +741,18 @@ pub(crate) fn summarize_runtime_save(
         let bytes = fs::read(path).map_err(|_| {
             CommandError::new("RUNTIME_SAVE_READ", "セーブデータを読み込めません。")
         })?;
-        let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|_| {
+        let header: RuntimeSaveEnvelopeHeader = serde_json::from_slice(&bytes).map_err(|_| {
             CommandError::new("RUNTIME_SAVE_JSON", "セーブデータの形式が不正です。")
         })?;
-        if envelope.version != RUNTIME_SAVE_VERSION {
+        if header.version != RUNTIME_SAVE_VERSION {
             return Err(CommandError::new(
                 "RUNTIME_SAVE_VERSION",
                 "未対応のセーブデータです。",
             ));
         }
+        let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|_| {
+            CommandError::new("RUNTIME_SAVE_JSON", "セーブデータの形式が不正です。")
+        })?;
         if envelope.project_id != project.id {
             return Err(CommandError::new(
                 "RUNTIME_PROJECT_MISMATCH",
@@ -1149,6 +1235,7 @@ fn create_project_directories(root: &Path) -> CommandResult<()> {
         "assets/backgrounds",
         "assets/characters",
         "assets/bgm",
+        "assets/se",
         "assets/voice",
     ] {
         fs::create_dir_all(root.join(relative))
@@ -1195,6 +1282,21 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
             "RUNTIME_NODE",
             "Runtime StateのNode位置がシーン範囲外です。",
         ));
+    }
+    if matches!(
+        scene.nodes.get(state.node_index),
+        Some(StoryNode::Stage { .. })
+    ) {
+        return Err(CommandError::new(
+            "RUNTIME_STAGE_PENDING",
+            "未処理の演出Nodeを指すRuntime Stateは保存できません。",
+        ));
+    }
+    if let Some(asset_id) = &state.presentation.background_asset_id {
+        validate_runtime_asset_reference(project, asset_id, AssetType::Background)?;
+    }
+    if let Some(asset_id) = &state.presentation.bgm_asset_id {
+        validate_runtime_asset_reference(project, asset_id, AssetType::Bgm)?;
     }
     if state.variables.len() != project.variables.len() {
         return Err(CommandError::new(
@@ -1243,6 +1345,7 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
                 | StoryNode::Narration { id, .. }
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
+                | StoryNode::Stage { id, .. }
                 | StoryNode::Jump { id, .. }
                 | StoryNode::Branch { id, .. }
                 | StoryNode::End { id, .. } => id,
@@ -1269,6 +1372,30 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
         }
     }
     Ok(())
+}
+
+fn validate_runtime_asset_reference(
+    project: &Project,
+    asset_id: &str,
+    expected_type: AssetType,
+) -> CommandResult<()> {
+    if asset_id.trim().is_empty() {
+        return Err(CommandError::new(
+            "RUNTIME_PRESENTATION",
+            "Runtime演出状態のAsset IDが空です。",
+        ));
+    }
+    match project.assets.iter().find(|asset| asset.id == asset_id) {
+        Some(asset) if asset.asset_type == expected_type => Ok(()),
+        Some(_) => Err(CommandError::new(
+            "RUNTIME_PRESENTATION",
+            "Runtime演出状態のAsset種別が一致しません。",
+        )),
+        None => Err(CommandError::new(
+            "RUNTIME_PRESENTATION",
+            "Runtime演出状態が存在しないAssetを参照しています。",
+        )),
+    }
 }
 
 pub(crate) fn project_root_from_input(input: &Path) -> CommandResult<PathBuf> {
@@ -1422,6 +1549,7 @@ fn validate_extension(asset_type: AssetType, extension: &str) -> CommandResult<(
     let supported = match asset_type {
         AssetType::Background | AssetType::Character => ["png", "jpg", "jpeg", "webp"].as_slice(),
         AssetType::Bgm => ["mp3", "ogg", "wav", "flac"].as_slice(),
+        AssetType::Se => ["mp3", "ogg", "wav", "flac", "m4a"].as_slice(),
         AssetType::Voice => ["mp3", "ogg", "wav", "flac", "m4a"].as_slice(),
     };
     if supported.contains(&extension) {
@@ -1457,11 +1585,20 @@ fn validate_audio_content(media_type: &str) -> CommandResult<()> {
     }
 }
 
+fn normalize_browser_media_type(media_type: String) -> String {
+    match media_type.as_str() {
+        "video/mp4" => "audio/mp4".to_string(),
+        "application/ogg" => "audio/ogg".to_string(),
+        _ => media_type,
+    }
+}
+
 fn asset_directory(asset_type: AssetType) -> &'static str {
     match asset_type {
         AssetType::Background => "assets/backgrounds",
         AssetType::Character => "assets/characters",
         AssetType::Bgm => "assets/bgm",
+        AssetType::Se => "assets/se",
         AssetType::Voice => "assets/voice",
     }
 }
@@ -1530,8 +1667,8 @@ fn path_string(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::domain::{
-        ConditionExpression, ConditionGroup, ConditionOperator, LogicalOperator, Scene,
-        VariableCondition, VariableDefinition,
+        ConditionExpression, ConditionGroup, ConditionOperator, LogicalOperator,
+        RuntimePresentationState, Scene, VariableCondition, VariableDefinition,
     };
     use image::RgbaImage;
     use tempfile::tempdir;
@@ -1698,8 +1835,58 @@ mod tests {
     }
 
     #[test]
+    fn loads_only_registered_project_assets_as_data_urls() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Project Asset Test".to_string(),
+        })
+        .unwrap();
+        let relative_path = "assets/se/chime.ogg";
+        fs::write(
+            Path::new(&created.root_path).join(relative_path),
+            b"OggS\0\0\0\0",
+        )
+        .unwrap();
+        let mut project = created.project;
+        project.assets.push(Asset {
+            id: "asset-se".to_string(),
+            asset_type: AssetType::Se,
+            name: "チャイム".to_string(),
+            relative_path: relative_path.to_string(),
+            thumbnail_relative_path: None,
+            media_type: Some("audio/ogg".to_string()),
+            width: None,
+            height: None,
+            duration_ms: None,
+        });
+        save_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project,
+        })
+        .unwrap();
+
+        let data_url =
+            load_project_asset(created.root_path.clone(), relative_path.to_string()).unwrap();
+        assert!(data_url.starts_with("data:audio/ogg;base64,"));
+        assert_eq!(
+            load_project_asset(created.root_path.clone(), "../project.json".to_string())
+                .unwrap_err()
+                .code,
+            "PROJECT_ASSET_PATH"
+        );
+        assert_eq!(
+            load_project_asset(created.root_path, "assets/se/unregistered.ogg".to_string())
+                .unwrap_err()
+                .code,
+            "PROJECT_ASSET_UNREGISTERED"
+        );
+    }
+
+    #[test]
     fn rejects_wrong_extension_for_asset_type() {
         assert!(validate_extension(AssetType::Background, "mp3").is_err());
+        assert!(validate_extension(AssetType::Se, "m4a").is_ok());
         assert!(validate_extension(AssetType::Voice, "m4a").is_ok());
     }
 
@@ -1716,6 +1903,7 @@ mod tests {
             node_index: 0,
             variables: std::collections::HashMap::new(),
             history: Vec::new(),
+            presentation: RuntimePresentationState::default(),
         };
         let mut project = created.project;
         project.story.start_scene_id = Some("scene-start".to_string());
@@ -1757,6 +1945,19 @@ mod tests {
             b"invalid",
         )
         .unwrap();
+        let quick_path = Path::new(&created.root_path).join(".runtime/saves/quick.json");
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&fs::read(&quick_path).unwrap()).unwrap();
+        legacy["version"] = serde_json::json!(1);
+        legacy["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("presentation");
+        fs::write(
+            Path::new(&created.root_path).join(".runtime/saves/save-3.json"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
         let summaries = list_runtime_saves(created.root_path.clone()).unwrap();
 
         assert_eq!(receipt.slot, "quick");
@@ -1766,7 +1967,7 @@ mod tests {
                 .iter()
                 .map(|summary| summary.slot.as_str())
                 .collect::<Vec<_>>(),
-            vec!["quick", "save-1", "save-2"]
+            vec!["quick", "save-1", "save-2", "save-3"]
         );
         assert_eq!(summaries[0].status, RuntimeSaveStatus::Ready);
         assert_eq!(
@@ -1776,6 +1977,13 @@ mod tests {
         assert_eq!(summaries[0].history_count, Some(0));
         assert_eq!(summaries[2].status, RuntimeSaveStatus::Invalid);
         assert!(summaries[2].error_message.is_some());
+        assert_eq!(summaries[3].status, RuntimeSaveStatus::Invalid);
+        let legacy_error = load_runtime_state(RuntimeLoadRequest {
+            root_path: created.root_path.clone(),
+            slot: "save-3".to_string(),
+        })
+        .unwrap_err();
+        assert_eq!(legacy_error.code, "RUNTIME_SAVE_VERSION");
         assert!(Path::new(&created.root_path)
             .join(".runtime/saves/quick.json")
             .is_file());
@@ -1790,6 +1998,113 @@ mod tests {
         assert!(Path::new(&created.root_path)
             .join(".runtime/saves/save-1.json")
             .is_file());
+    }
+
+    #[test]
+    fn validates_runtime_presentation_asset_references() {
+        let mut project = Project::blank("Runtime Presentation");
+        project.assets.extend([
+            Asset {
+                id: "asset-bg".to_string(),
+                asset_type: AssetType::Background,
+                name: "背景".to_string(),
+                relative_path: "assets/backgrounds/bg.png".to_string(),
+                thumbnail_relative_path: None,
+                media_type: Some("image/png".to_string()),
+                width: None,
+                height: None,
+                duration_ms: None,
+            },
+            Asset {
+                id: "asset-bgm".to_string(),
+                asset_type: AssetType::Bgm,
+                name: "BGM".to_string(),
+                relative_path: "assets/bgm/theme.ogg".to_string(),
+                thumbnail_relative_path: None,
+                media_type: Some("audio/ogg".to_string()),
+                width: None,
+                height: None,
+                duration_ms: None,
+            },
+        ]);
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-start".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: Vec::new(),
+        });
+        let mut state = RuntimeState {
+            current_scene_id: "scene-start".to_string(),
+            node_index: 0,
+            variables: std::collections::HashMap::new(),
+            history: Vec::new(),
+            presentation: RuntimePresentationState {
+                background_asset_id: Some("asset-bg".to_string()),
+                bgm_asset_id: Some("asset-bgm".to_string()),
+            },
+        };
+
+        assert!(validate_runtime_state(&project, &state).is_ok());
+
+        state.presentation.background_asset_id = Some("asset-bgm".to_string());
+        assert_eq!(
+            validate_runtime_state(&project, &state).unwrap_err().code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        state.presentation.background_asset_id = Some(String::new());
+        assert_eq!(
+            validate_runtime_state(&project, &state).unwrap_err().code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        state.presentation.background_asset_id = None;
+        state.presentation.bgm_asset_id = Some("asset-missing".to_string());
+        assert_eq!(
+            validate_runtime_state(&project, &state).unwrap_err().code,
+            "RUNTIME_PRESENTATION"
+        );
+    }
+
+    #[test]
+    fn rejects_runtime_state_that_points_to_an_unprocessed_stage_node() {
+        let mut project = Project::blank("Runtime Stage");
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-start".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![
+                StoryNode::Stage {
+                    id: "stage-clear".to_string(),
+                    action: crate::domain::StageAction::BackgroundSet { asset_id: None },
+                },
+                StoryNode::End {
+                    id: "end".to_string(),
+                    ending_name: None,
+                },
+            ],
+        });
+        let mut state = RuntimeState {
+            current_scene_id: "scene-start".to_string(),
+            node_index: 0,
+            variables: std::collections::HashMap::new(),
+            history: Vec::new(),
+            presentation: RuntimePresentationState::default(),
+        };
+
+        assert_eq!(
+            validate_runtime_state(&project, &state).unwrap_err().code,
+            "RUNTIME_STAGE_PENDING"
+        );
+
+        state.node_index = 1;
+        assert!(validate_runtime_state(&project, &state).is_ok());
+        state.node_index = 2;
+        assert!(validate_runtime_state(&project, &state).is_ok());
     }
 
     #[test]
@@ -2037,6 +2352,7 @@ mod tests {
                 node_index: 0,
                 variables: std::collections::HashMap::new(),
                 history: Vec::new(),
+                presentation: RuntimePresentationState::default(),
             },
         })
         .unwrap();

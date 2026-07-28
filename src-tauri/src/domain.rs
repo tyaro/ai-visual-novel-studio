@@ -97,6 +97,7 @@ pub enum AssetType {
     Background,
     Character,
     Bgm,
+    Se,
     Voice,
 }
 
@@ -167,6 +168,10 @@ pub enum StoryNode {
         id: String,
         effects: Vec<VariableEffect>,
     },
+    Stage {
+        id: String,
+        action: StageAction,
+    },
     Jump {
         id: String,
         target_scene_id: String,
@@ -182,6 +187,36 @@ pub enum StoryNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         ending_name: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum StageAction {
+    #[serde(rename = "background.set")]
+    BackgroundSet {
+        #[schemars(required, schema_with = "nullable_string_schema")]
+        #[serde(deserialize_with = "deserialize_required_nullable")]
+        asset_id: Option<String>,
+    },
+    #[serde(rename = "bgm.play")]
+    BgmPlay { asset_id: String },
+    #[serde(rename = "bgm.stop")]
+    BgmStop {},
+    #[serde(rename = "se.play")]
+    SePlay { asset_id: String },
+}
+
+fn deserialize_required_nullable<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)
+}
+
+fn nullable_string_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["string", "null"]
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -297,6 +332,16 @@ pub struct RuntimeState {
     pub node_index: usize,
     pub variables: std::collections::HashMap<String, VariableValue>,
     pub history: Vec<RuntimeHistoryEntry>,
+    pub presentation: RuntimePresentationState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimePresentationState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_asset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bgm_asset_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -436,6 +481,7 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                 | StoryNode::Narration { id, .. }
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
+                | StoryNode::Stage { id, .. }
                 | StoryNode::Jump { id, .. }
                 | StoryNode::Branch { id, .. }
                 | StoryNode::End { id, .. } => id,
@@ -514,6 +560,25 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                         );
                     }
                 }
+                StoryNode::Stage { action, .. } => match action {
+                    StageAction::BackgroundSet {
+                        asset_id: Some(asset_id),
+                    } => {
+                        validate_asset_reference(
+                            project,
+                            asset_id,
+                            AssetType::Background,
+                            &mut errors,
+                        );
+                    }
+                    StageAction::BgmPlay { asset_id } => {
+                        validate_asset_reference(project, asset_id, AssetType::Bgm, &mut errors);
+                    }
+                    StageAction::SePlay { asset_id } => {
+                        validate_asset_reference(project, asset_id, AssetType::Se, &mut errors);
+                    }
+                    StageAction::BackgroundSet { asset_id: None } | StageAction::BgmStop {} => {}
+                },
                 StoryNode::Jump {
                     target_scene_id, ..
                 } => {
@@ -867,6 +932,119 @@ mod tests {
             *expression = Some("angry".to_string());
         }
         assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn validates_stage_action_asset_types_and_missing_references() {
+        let mut project = Project::blank("テスト作品");
+        project.assets.extend([
+            asset(
+                "asset-bg",
+                AssetType::Background,
+                "assets/backgrounds/bg.png",
+            ),
+            asset("asset-bgm", AssetType::Bgm, "assets/bgm/theme.ogg"),
+            asset("asset-se", AssetType::Se, "assets/se/chime.ogg"),
+        ]);
+        project.story.start_scene_id = Some("scene-1".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-1".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![
+                StoryNode::Stage {
+                    id: "stage-bg".to_string(),
+                    action: StageAction::BackgroundSet {
+                        asset_id: Some("asset-bg".to_string()),
+                    },
+                },
+                StoryNode::Stage {
+                    id: "stage-clear".to_string(),
+                    action: StageAction::BackgroundSet { asset_id: None },
+                },
+                StoryNode::Stage {
+                    id: "stage-bgm".to_string(),
+                    action: StageAction::BgmPlay {
+                        asset_id: "asset-bgm".to_string(),
+                    },
+                },
+                StoryNode::Stage {
+                    id: "stage-stop".to_string(),
+                    action: StageAction::BgmStop {},
+                },
+                StoryNode::Stage {
+                    id: "stage-se".to_string(),
+                    action: StageAction::SePlay {
+                        asset_id: "asset-se".to_string(),
+                    },
+                },
+            ],
+        });
+
+        assert!(validate_project(&project).is_ok());
+
+        if let StoryNode::Stage {
+            action: StageAction::SePlay { asset_id },
+            ..
+        } = &mut project.story.scenes[0].nodes[4]
+        {
+            *asset_id = "asset-bgm".to_string();
+        }
+        assert!(validate_project(&project).is_err());
+
+        if let StoryNode::Stage {
+            action: StageAction::SePlay { asset_id },
+            ..
+        } = &mut project.story.scenes[0].nodes[4]
+        {
+            *asset_id = String::new();
+        }
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn requires_background_stage_asset_id_even_when_clearing() {
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "background.set",
+            "assetId": null
+        }))
+        .is_ok());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "background.set"
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_stage_action_shapes() {
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "bgm.stop",
+            "assetId": "asset-bgm"
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "bgm.play"
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "se.play"
+        }))
+        .is_err());
+    }
+
+    fn asset(id: &str, asset_type: AssetType, relative_path: &str) -> Asset {
+        Asset {
+            id: id.to_string(),
+            asset_type,
+            name: id.to_string(),
+            relative_path: relative_path.to_string(),
+            thumbnail_relative_path: None,
+            media_type: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+        }
     }
 
     fn character_asset(id: &str) -> Asset {

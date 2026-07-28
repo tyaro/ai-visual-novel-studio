@@ -743,4 +743,184 @@ describe("applyProjectCommand", () => {
     });
     expect(source).toEqual(sampleProject);
   });
+
+  it("validates, duplicates, and protects Stage Node asset references", () => {
+    const source = structuredClone(sampleProject);
+    source.assets.push({
+      id: "asset-door-se",
+      type: "se",
+      name: "扉",
+      relativePath: "assets/se/door.ogg",
+    });
+    source.story.scenes[0].nodes.unshift({
+      id: "stage-door",
+      type: "stage",
+      action: { type: "se.play", assetId: "asset-door-se" },
+    });
+
+    const applied = applyProjectCommand(source, {
+      type: "story.scene.upsert",
+      payload: source.story.scenes[0],
+    });
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+
+    const duplicated = applyProjectCommand(applied.project, {
+      type: "story.node.duplicate",
+      payload: {
+        sceneId: "scene-prologue",
+        sourceNodeId: "stage-door",
+        duplicateNodeId: "stage-door-copy",
+        choiceIds: [],
+      },
+    });
+    expect(duplicated.ok).toBe(true);
+    if (!duplicated.ok) return;
+    expect(duplicated.project.story.scenes[0].nodes[1]).toEqual({
+      id: "stage-door-copy",
+      type: "stage",
+      action: { type: "se.play", assetId: "asset-door-se" },
+    });
+
+    expect(
+      applyProjectCommand(duplicated.project, {
+        type: "entity.delete",
+        payload: { entityType: "asset", id: "asset-door-se" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "ENTITY_IN_USE" },
+    });
+  });
+
+  it.each([
+    {
+      action: {
+        type: "background.set" as const,
+        assetId: "asset-akari-prologue-voice",
+      },
+    },
+    {
+      action: {
+        type: "bgm.play" as const,
+        assetId: "asset-akari-prologue-voice",
+      },
+    },
+    {
+      action: {
+        type: "se.play" as const,
+        assetId: "asset-akari-prologue-voice",
+      },
+    },
+    {
+      action: { type: "se.play" as const, assetId: "" },
+    },
+    {
+      action: { type: "bgm.play" as const, assetId: "missing" },
+    },
+  ])("rejects invalid Stage Action $action.type", ({ action }) => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift({
+      id: "stage-invalid",
+      type: "stage",
+      action,
+    });
+
+    expect(
+      applyProjectCommand(project, {
+        type: "story.scene.upsert",
+        payload: project.story.scenes[0],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
+
+  it("accepts exactly the four canonical Stage Action variants", () => {
+    const source = structuredClone(sampleProject);
+    source.assets.push(
+      {
+        id: "asset-stage-bgm",
+        type: "bgm",
+        name: "演出BGM",
+        relativePath: "assets/bgm/stage.ogg",
+      },
+      {
+        id: "asset-stage-se",
+        type: "se",
+        name: "演出SE",
+        relativePath: "assets/se/stage.ogg",
+      },
+    );
+    const actions = [
+      {
+        type: "background.set",
+        assetId: "asset-classroom-evening",
+      },
+      { type: "bgm.play", assetId: "asset-stage-bgm" },
+      { type: "bgm.stop" },
+      { type: "se.play", assetId: "asset-stage-se" },
+    ] as const;
+
+    for (const [index, action] of actions.entries()) {
+      const scene = structuredClone(source.story.scenes[0]);
+      scene.nodes.unshift({
+        id: `stage-valid-${index}`,
+        type: "stage",
+        action: structuredClone(action),
+      });
+      expect(
+        applyProjectCommand(source, {
+          type: "story.scene.upsert",
+          payload: scene,
+        }),
+      ).toMatchObject({ ok: true });
+    }
+  });
+
+  it.each([
+    null,
+    { type: "unknown" },
+    { type: "bgm.stop", assetId: "asset-stage-bgm" },
+    { type: "bgm.play" },
+    { type: "se.play" },
+    { type: "background.set" },
+    { type: "background.set", assetId: undefined },
+    { type: "background.set", assetId: null, extra: true },
+    { type: "se.play", assetId: "asset-stage-se", extra: true },
+  ])("rejects a non-canonical untrusted Stage Action %#", (action) => {
+    const project = structuredClone(sampleProject);
+    project.assets.push(
+      {
+        id: "asset-stage-bgm",
+        type: "bgm",
+        name: "演出BGM",
+        relativePath: "assets/bgm/stage.ogg",
+      },
+      {
+        id: "asset-stage-se",
+        type: "se",
+        name: "演出SE",
+        relativePath: "assets/se/stage.ogg",
+      },
+    );
+    const scene = structuredClone(project.story.scenes[0]);
+    const stage = {
+      id: "stage-untrusted",
+      type: "stage",
+      action,
+    };
+    scene.nodes.unshift(stage as unknown as typeof scene.nodes[number]);
+
+    expect(
+      applyProjectCommand(project, {
+        type: "story.scene.upsert",
+        payload: scene,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
 });

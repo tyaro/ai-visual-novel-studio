@@ -64,6 +64,7 @@
         "background",
         "character",
         "bgm",
+        "se",
         "voice"
       ],
       "type": "string"
@@ -282,6 +283,77 @@
       ],
       "type": "object"
     },
+    "StageAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assetId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "background.set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "assetId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assetId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bgm.play",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "assetId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "bgm.stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assetId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "se.play",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "assetId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Story": {
       "properties": {
         "scenes": {
@@ -403,6 +475,26 @@
             "type",
             "id",
             "effects"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/StageAction"
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "stage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "action"
           ],
           "type": "object"
         },

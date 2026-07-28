@@ -4,7 +4,10 @@ export type AssetReferenceKind =
   | "characterPortrait"
   | "sceneBackground"
   | "sceneBgm"
-  | "dialogueVoice";
+  | "dialogueVoice"
+  | "stageBackground"
+  | "stageBgm"
+  | "stageSe";
 
 export interface AssetReference {
   kind: AssetReferenceKind;
@@ -45,12 +48,26 @@ export function findAssetReferences(
       });
     }
     for (const node of scene.nodes) {
-      if (node.type !== "dialogue" || node.voiceAssetId !== assetId) continue;
-      references.push({
-        kind: "dialogueVoice",
-        targetId: node.id,
-        label: `${scene.title}の台詞`,
-      });
+      if (node.type === "dialogue" && node.voiceAssetId === assetId) {
+        references.push({
+          kind: "dialogueVoice",
+          targetId: node.id,
+          label: `${scene.title}の台詞`,
+        });
+      }
+      if (node.type === "stage" && "assetId" in node.action && node.action.assetId === assetId) {
+        const detail =
+          node.action.type === "background.set"
+            ? { kind: "stageBackground" as const, label: "背景演出" }
+            : node.action.type === "bgm.play"
+              ? { kind: "stageBgm" as const, label: "BGM演出" }
+              : { kind: "stageSe" as const, label: "SE演出" };
+        references.push({
+          kind: detail.kind,
+          targetId: node.id,
+          label: `${scene.title}の${detail.label}`,
+        });
+      }
     }
   }
 

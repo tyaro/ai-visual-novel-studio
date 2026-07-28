@@ -190,6 +190,7 @@
     { id: "character", label: "立ち絵" },
     { id: "bgm", label: "BGM" },
     { id: "voice", label: "Voice" },
+    { id: "se", label: "SE" },
   ];
 
   const importTypes: Array<{ id: AssetType; label: string }> = [
@@ -197,6 +198,7 @@
     { id: "character", label: "立ち絵" },
     { id: "bgm", label: "BGM" },
     { id: "voice", label: "Voice" },
+    { id: "se", label: "SE" },
   ];
 
   $: filteredAssets = project.assets.filter(
@@ -1538,7 +1540,13 @@
   }
 
   function iconForAsset(type: AssetType): string {
-    return { background: "景", character: "人", bgm: "音", voice: "声" }[type];
+    return {
+      background: "景",
+      character: "人",
+      bgm: "音",
+      voice: "声",
+      se: "効",
+    }[type];
   }
 
   function assetMetadata(asset: Asset): string {
