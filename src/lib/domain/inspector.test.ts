@@ -131,4 +131,72 @@ describe("inspectProject", () => {
       "story.node.unreachable-after-jump:scene-loop:jump-loop",
     );
   });
+
+  it("uses both Branch targets and compound-condition variables", () => {
+    const project = structuredClone(sampleProject);
+    project.variables = [
+      {
+        id: "affection",
+        name: "好感度",
+        type: "number",
+        initialValue: 0,
+        description: "",
+      },
+      {
+        id: "promise-kept",
+        name: "約束",
+        type: "boolean",
+        initialValue: false,
+        description: "",
+      },
+    ];
+    project.story.scenes = [
+      {
+        id: "scene-start",
+        title: "開始",
+        nodes: [
+          {
+            id: "branch-ending",
+            type: "branch",
+            condition: {
+              operator: "and",
+              conditions: [
+                { variableId: "affection", operator: "gte", value: 2 },
+                {
+                  variableId: "promise-kept",
+                  operator: "eq",
+                  value: true,
+                },
+              ],
+            },
+            trueSceneId: "scene-good",
+            falseSceneId: "scene-bad",
+          },
+          { id: "after-branch", type: "end", endingName: "到達不能END" },
+        ],
+      },
+      {
+        id: "scene-good",
+        title: "約束",
+        nodes: [{ id: "end-good", type: "end", endingName: "約束END" }],
+      },
+      {
+        id: "scene-bad",
+        title: "別れ",
+        nodes: [{ id: "end-bad", type: "end", endingName: "別れEND" }],
+      },
+    ];
+    project.story.startSceneId = "scene-start";
+
+    const ids = inspectProject(project).map((finding) => finding.id);
+
+    expect(ids).not.toContain("story.scene.unreachable:scene-good");
+    expect(ids).not.toContain("story.scene.unreachable:scene-bad");
+    expect(ids).not.toContain("story.scene.no-ending-path:scene-start");
+    expect(ids).toContain(
+      "story.node.unreachable-after-branch:scene-start:branch-ending",
+    );
+    expect(ids).not.toContain("variable.unused:affection");
+    expect(ids).not.toContain("variable.unused:promise-kept");
+  });
 });

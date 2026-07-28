@@ -58,10 +58,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - Windowsインストーラー、成果物完全性・署名検証
 - Scene / Node複製、横断検索、Jumpによる通常遷移
 - 選択SceneプレビューとProject基本設定
+- AND / OR複合条件、条件分岐Node、Runtime・Inspector対応
 
 ### 残っている主要課題
 
-- 分岐網羅、複合条件、Ending経路の可視化
+- 分岐マップとEnding経路の可視化、Build前検査ゲート
 - 複数セーブ、Auto、Skip、全文Backlog、音量、全画面
 - SE、画面切替、複数立ち絵などの演出
 - 長編向けAIコンテキストとNode単位差分
@@ -95,8 +96,16 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 
 ### M12A: 分岐品質
 
+M12A-1（完了）:
+
 - AND / ORを持つ複合条件
 - 条件分岐Node
+- Choice / BranchのRuntime評価
+- Branchの両辺を含むInspector到達性検査
+- Project Command、OS保存、共有Schemaの検証
+
+M12A-2:
+
 - シーン分岐マップ
 - 全Ending一覧と到達可能経路検査
 - 経路探索の上限と循環検出
@@ -159,10 +168,11 @@ OSプレイヤー設定
 4. M11B-2 複製と横断検索（完了）
 5. M11C-1 Schema v2とJump Node（完了）
 6. M11C-2 選択シーンプレビューとProject基本設定（完了）
-7. M12A 分岐品質
-8. M12B Runtime操作性
-9. M13A 演出
-10. M13B AI拡張
+7. M12A-1 複合条件と条件分岐Node（完了）
+8. M12A-2 分岐マップ・Ending経路・Build検査ゲート
+9. M12B Runtime操作性
+10. M13A 演出
+11. M13B AI拡張
 
 各項目は設計、ドメイン、保存、UI、テスト、実画面確認を一つの完了単位とする。
 
@@ -178,4 +188,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM12A「分岐品質」を実装する。複合条件、条件分岐Node、分岐マップ、Ending経路検査、Build前検査ゲートを詳細設計する。
+次はM12A-2「分岐マップ・Ending経路・Build検査ゲート」を実装する。M12A全体の契約は`docs/design/13-branch-quality-v0.1.md`で定義する。

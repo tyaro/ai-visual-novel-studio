@@ -1,6 +1,7 @@
 import type {
   Asset,
   Character,
+  ConditionExpression,
   Project,
   ProjectSettings,
   Scene,
@@ -10,6 +11,12 @@ import type {
   VariableValue,
 } from "./types";
 import { findAssetReferences } from "./asset-references";
+import {
+  conditionReferencesVariable,
+  isConditionGroup,
+  MAX_CONDITION_GROUP_SIZE,
+  MIN_CONDITION_GROUP_SIZE,
+} from "./conditions";
 
 export interface DuplicateIdMapping {
   sourceId: string;
@@ -296,6 +303,13 @@ function duplicateScene(
         }));
       } else if (cloned.type === "jump" && cloned.targetSceneId === source.id) {
         cloned.targetSceneId = payload.duplicateSceneId;
+      } else if (cloned.type === "branch") {
+        if (cloned.trueSceneId === source.id) {
+          cloned.trueSceneId = payload.duplicateSceneId;
+        }
+        if (cloned.falseSceneId === source.id) {
+          cloned.falseSceneId = payload.duplicateSceneId;
+        }
       }
       return cloned;
     }),
@@ -571,7 +585,10 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
           return invalidError(`選択肢「${choice.label}」の遷移先シーンが存在しません。`);
         }
         if (choice.condition) {
-          const conditionError = validateCondition(project, choice.condition);
+          const conditionError = validateConditionExpression(
+            project,
+            choice.condition,
+          );
           if (conditionError) return conditionError;
         }
         for (const effect of choice.effects ?? []) {
@@ -594,6 +611,46 @@ function validateScene(project: Project, scene: Scene): CommandError | null {
     ) {
       return invalidError("Jump Nodeの遷移先シーンが存在しません。");
     }
+
+    if (node.type === "branch") {
+      const conditionError = validateConditionExpression(
+        project,
+        node.condition,
+      );
+      if (conditionError) return conditionError;
+      if (
+        !project.story.scenes.some(
+          (candidate) => candidate.id === node.trueSceneId,
+        ) ||
+        !project.story.scenes.some(
+          (candidate) => candidate.id === node.falseSceneId,
+        )
+      ) {
+        return invalidError("条件分岐Nodeの遷移先シーンが存在しません。");
+      }
+    }
+  }
+  return null;
+}
+
+function validateConditionExpression(
+  project: Project,
+  condition: ConditionExpression,
+): CommandError | null {
+  if (!isConditionGroup(condition)) {
+    return validateCondition(project, condition);
+  }
+  if (
+    condition.conditions.length < MIN_CONDITION_GROUP_SIZE ||
+    condition.conditions.length > MAX_CONDITION_GROUP_SIZE
+  ) {
+    return invalidError(
+      `複合条件は${MIN_CONDITION_GROUP_SIZE}件以上${MAX_CONDITION_GROUP_SIZE}件以下で指定してください。`,
+    );
+  }
+  for (const leaf of condition.conditions) {
+    const error = validateCondition(project, leaf);
+    if (error) return error;
   }
   return null;
 }
@@ -661,11 +718,15 @@ function deleteEntity(
         (node) =>
           (node.type === "choice" &&
             node.choices.some((choice) => choice.targetSceneId === id)) ||
-          (node.type === "jump" && node.targetSceneId === id),
+          (node.type === "jump" && node.targetSceneId === id) ||
+          (node.type === "branch" &&
+            (node.trueSceneId === id || node.falseSceneId === id)),
       ),
     );
     if (referencedAsStart || referencedByTransition) {
-      return inUse("このシーンは開始地点、選択肢、またはJumpから参照されています。");
+      return inUse(
+        "このシーンは開始地点、選択肢、Jump、または条件分岐から参照されています。",
+      );
     }
     return removeById(project.story.scenes, id);
   }
@@ -675,9 +736,13 @@ function deleteEntity(
       if (node.type === "choice") {
         return node.choices.some(
           (choice) =>
-            choice.condition?.variableId === id ||
+            (choice.condition &&
+              conditionReferencesVariable(choice.condition, id)) ||
             choice.effects?.some((effect) => effect.variableId === id),
         );
+      }
+      if (node.type === "branch") {
+        return conditionReferencesVariable(node.condition, id);
       }
       return node.type === "command" && node.effects.some((effect) => effect.variableId === id);
     }),

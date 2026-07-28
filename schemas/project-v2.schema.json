@@ -135,7 +135,7 @@
         "condition": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VariableCondition"
+              "$ref": "#/$defs/ConditionExpression"
             },
             {
               "type": "null"
@@ -168,6 +168,36 @@
       ],
       "type": "object"
     },
+    "ConditionExpression": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VariableCondition"
+        },
+        {
+          "$ref": "#/$defs/ConditionGroup"
+        }
+      ]
+    },
+    "ConditionGroup": {
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/VariableCondition"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "type": "array"
+        },
+        "operator": {
+          "$ref": "#/$defs/LogicalOperator"
+        }
+      },
+      "required": [
+        "operator",
+        "conditions"
+      ],
+      "type": "object"
+    },
     "ConditionOperator": {
       "enum": [
         "eq",
@@ -176,6 +206,13 @@
         "gte",
         "lt",
         "lte"
+      ],
+      "type": "string"
+    },
+    "LogicalOperator": {
+      "enum": [
+        "and",
+        "or"
       ],
       "type": "string"
     },
@@ -386,6 +423,34 @@
             "type",
             "id",
             "targetSceneId"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "condition": {
+              "$ref": "#/$defs/ConditionExpression"
+            },
+            "falseSceneId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "trueSceneId": {
+              "type": "string"
+            },
+            "type": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "condition",
+            "trueSceneId",
+            "falseSceneId"
           ],
           "type": "object"
         },

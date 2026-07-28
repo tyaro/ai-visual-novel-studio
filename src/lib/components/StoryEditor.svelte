@@ -19,6 +19,7 @@
     type DraftGuardReporter,
     type DraftTransitionRequester,
   } from "../editor/draft-guard";
+  import ConditionEditor from "./ConditionEditor.svelte";
 
   export let project: Project;
   export let oncommand: (command: ProjectCommand) => boolean;
@@ -42,6 +43,7 @@
     choice: "選択肢",
     command: "変数操作",
     jump: "シーン移動",
+    branch: "条件分岐",
     end: "終了",
   };
 
@@ -262,6 +264,21 @@
       if (!draft) return null;
       return { id, type, targetSceneId: draft.id };
     }
+    if (type === "branch") {
+      if (!draft) return null;
+      const condition = defaultCondition();
+      if (!condition) {
+        window.alert("条件分岐を作る前に変数を作成してください。");
+        return null;
+      }
+      return {
+        id,
+        type,
+        condition,
+        trueSceneId: draft.id,
+        falseSceneId: draft.id,
+      };
+    }
     return { id, type: "end", endingName: "" };
   }
 
@@ -358,46 +375,19 @@
   ): void {
     const choice = node.choices[index];
     if (!choice) return;
-    const variable = project.variables[0];
-    const condition: VariableCondition | undefined =
-      enabled && variable
-        ? { variableId: variable.id, operator: "eq", value: variable.initialValue }
-        : undefined;
+    const condition = enabled ? defaultCondition() ?? undefined : undefined;
     updateChoice(node, index, { ...choice, condition });
   }
 
-  function updateConditionVariable(
-    node: Extract<StoryNode, { type: "choice" }>,
-    index: number,
-    variableId: string,
-  ): void {
-    const choice = node.choices[index];
-    const variable = project.variables.find((candidate) => candidate.id === variableId);
-    if (!choice?.condition || !variable) return;
-    updateChoice(node, index, {
-      ...choice,
-      condition: {
-        variableId,
-        operator: "eq",
-        value: variable.initialValue,
-      },
-    });
-  }
-
-  function updateConditionValue(
-    node: Extract<StoryNode, { type: "choice" }>,
-    index: number,
-    raw: string,
-  ): void {
-    const choice = node.choices[index];
-    if (!choice?.condition) return;
-    updateChoice(node, index, {
-      ...choice,
-      condition: {
-        ...choice.condition,
-        value: parseValue(choice.condition.variableId, raw),
-      },
-    });
+  function defaultCondition(): VariableCondition | null {
+    const variable = project.variables[0];
+    return variable
+      ? {
+          variableId: variable.id,
+          operator: "eq",
+          value: variable.initialValue,
+        }
+      : null;
   }
 
   function addChoiceEffect(node: Extract<StoryNode, { type: "choice" }>, index: number): void {
@@ -504,6 +494,15 @@
         project.story.scenes.find((scene) => scene.id === node.targetSceneId)?.title ??
         "遷移先未設定"
       );
+    }
+    if (node.type === "branch") {
+      const trueTitle =
+        project.story.scenes.find((scene) => scene.id === node.trueSceneId)
+          ?.title ?? "未設定";
+      const falseTitle =
+        project.story.scenes.find((scene) => scene.id === node.falseSceneId)
+          ?.title ?? "未設定";
+      return `成立: ${trueTitle} / 不成立: ${falseTitle}`;
     }
     return node.endingName || "エンディング";
   }
@@ -690,20 +689,15 @@
                   </label>
                   <label class="check"><input type="checkbox" checked={Boolean(choice.condition)} onchange={(event) => toggleCondition(selectedNode, choiceIndex, event.currentTarget.checked)} /> 条件を設定</label>
                   {#if choice.condition}
-                    <div class="condition-row">
-                      <select value={choice.condition.variableId} onchange={(event) => updateConditionVariable(selectedNode, choiceIndex, event.currentTarget.value)}>
-                        {#each project.variables as variable}<option value={variable.id}>{variable.name}</option>{/each}
-                      </select>
-                      <select value={choice.condition.operator} onchange={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, condition: { ...choice.condition!, operator: event.currentTarget.value as VariableCondition["operator"] } })}>
-                        <option value="eq">=</option><option value="neq">≠</option>
-                        {#if variableType(choice.condition.variableId) === "number"}<option value="gt">&gt;</option><option value="gte">≥</option><option value="lt">&lt;</option><option value="lte">≤</option>{/if}
-                      </select>
-                      {#if variableType(choice.condition.variableId) === "boolean"}
-                        <select value={String(choice.condition.value)} onchange={(event) => updateConditionValue(selectedNode, choiceIndex, event.currentTarget.value)}><option value="true">true</option><option value="false">false</option></select>
-                      {:else}
-                        <input type={variableType(choice.condition.variableId) === "number" ? "number" : "text"} value={String(choice.condition.value)} oninput={(event) => updateConditionValue(selectedNode, choiceIndex, event.currentTarget.value)} />
-                      {/if}
-                    </div>
+                    <ConditionEditor
+                      {project}
+                      condition={choice.condition}
+                      onchange={(condition) =>
+                        updateChoice(selectedNode, choiceIndex, {
+                          ...choice,
+                          condition,
+                        })}
+                    />
                   {/if}
                   <div class="subheading effects"><strong>選択後の変数操作</strong><button type="button" onclick={() => addChoiceEffect(selectedNode, choiceIndex)} disabled={!project.variables.length}>＋ 操作</button></div>
                   {#each choice.effects ?? [] as effect, effectIndex}
@@ -759,6 +753,48 @@
                 </select>
                 <small>到達すると、このシーンの後続Nodeを実行せず遷移先の先頭へ移動します。</small>
               </label>
+            {:else if selectedNode.type === "branch"}
+              <div class="subheading">
+                <strong>分岐条件</strong>
+                <span>条件を評価して、どちらかのScene先頭へ自動遷移します。</span>
+              </div>
+              <ConditionEditor
+                {project}
+                condition={selectedNode.condition}
+                onchange={(condition) =>
+                  updateSelectedNode({ ...selectedNode, condition })}
+              />
+              <div class="branch-targets">
+                <label>条件成立時
+                  <select
+                    value={selectedNode.trueSceneId}
+                    onchange={(event) =>
+                      updateSelectedNode({
+                        ...selectedNode,
+                        trueSceneId: event.currentTarget.value,
+                      })}
+                  >
+                    {#each project.story.scenes as scene}
+                      <option value={scene.id}>{scene.title}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>条件不成立時
+                  <select
+                    value={selectedNode.falseSceneId}
+                    onchange={(event) =>
+                      updateSelectedNode({
+                        ...selectedNode,
+                        falseSceneId: event.currentTarget.value,
+                      })}
+                  >
+                    {#each project.story.scenes as scene}
+                      <option value={scene.id}>{scene.title}</option>
+                    {/each}
+                  </select>
+                </label>
+              </div>
+              <p class="hint">Branch以降の同一Scene内Nodeには到達しません。</p>
             {:else}
               <label>エンディング名<input value={selectedNode.endingName ?? ""} oninput={(event) => updateSelectedNode({ ...selectedNode, endingName: event.currentTarget.value || undefined })} placeholder="例：また会う日まで" /></label>
             {/if}
@@ -817,21 +853,24 @@
   .node-list small { margin-top: 3px; color: #626572; font-size: 7px; }
   .node-list > p { padding: 12px; color: #666977; font-size: 8px; line-height: 1.6; }
   .node-editor { min-width: 0; overflow: auto; padding: 12px 14px 20px; }
-  .node-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
-  .node-toolbar code { display: block; max-width: 200px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; color: #5e616e; font-size: 7px; }
-  .node-toolbar > div:last-child { display: flex; gap: 4px; }
+  .node-toolbar { display: grid; gap: 8px; margin-bottom: 13px; }
+  .node-toolbar > div { min-width: 0; }
+  .node-toolbar code { display: block; max-width: 100%; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; color: #5e616e; font-size: 7px; }
+  .node-toolbar > div:last-child { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .node-toolbar > div:last-child button { min-width: 0; padding: 0 3px; }
   .subheading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
   .subheading strong { font-size: 9px; }
+  .subheading > span { color: #6f7280; font-size: 7px; font-weight: 400; }
   .choice-card { margin-bottom: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #15161e; }
   .choice-card label { margin-bottom: 8px; }
   .choice-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; color: #777a89; font-size: 7px; letter-spacing: .12em; }
   .choice-title button, .effect-row > button { border: 0; color: #b97f7f; background: transparent; cursor: pointer; }
   label.check { display: flex; align-items: center; gap: 6px; color: #858896; font-weight: 400; }
   label.check input { width: auto; height: auto; margin: 0; }
-  .condition-row { display: grid; grid-template-columns: 1.3fr .55fr 1fr; gap: 5px; margin: -2px 0 8px; }
-  .condition-row input, .condition-row select, .effect-row input, .effect-row select { margin: 0; }
+  .effect-row input, .effect-row select { margin: 0; }
   .effects { margin-top: 8px; color: #898c99; }
   .effect-row { display: grid; grid-template-columns: 1.25fr .72fr 1fr 22px; gap: 5px; margin-bottom: 6px; }
+  .branch-targets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 11px; }
   .hint { color: #6d707d; font-size: 8px; }
   .blank { height: 100%; display: grid; place-items: center; align-content: center; text-align: center; }
   .blank > span { width: 42px; height: 42px; display: grid; place-items: center; margin-bottom: 11px; border-radius: 12px; color: #a99cff; background: rgba(124,106,226,.13); }

@@ -1,4 +1,10 @@
-import type { Project, Scene } from "./types";
+import type { Project } from "./types";
+import { conditionLeaves } from "./conditions";
+import {
+  executableSceneNodes,
+  firstTerminalTransfer,
+  sceneTransitions,
+} from "./story-graph";
 
 export type InspectionSeverity = "error" | "warning" | "info";
 export type InspectionCategory = "story" | "consistency" | "asset" | "variable";
@@ -62,15 +68,18 @@ function inspectSceneCompletion(project: Project, findings: ProjectFinding[]): v
         message: "シーンにノードがありません。",
       });
     }
-    const jumpIndex = scene.nodes.findIndex((node) => node.type === "jump");
-    if (jumpIndex >= 0 && jumpIndex < scene.nodes.length - 1) {
-      const jump = scene.nodes[jumpIndex];
+    const transfer = firstTerminalTransfer(scene);
+    const transferIndex = transfer
+      ? scene.nodes.findIndex((node) => node.id === transfer.id)
+      : -1;
+    if (transfer && transferIndex < scene.nodes.length - 1) {
+      const label = transfer.type === "jump" ? "Jump" : "条件分岐";
       findings.push({
-        id: `story.node.unreachable-after-jump:${scene.id}:${jump.id}`,
+        id: `story.node.unreachable-after-${transfer.type}:${scene.id}:${transfer.id}`,
         severity: "warning",
         category: "story",
         target: scene.title,
-        message: `Jump Node以降の${scene.nodes.length - jumpIndex - 1}個のNodeには到達しません。`,
+        message: `${label} Node以降の${scene.nodes.length - transferIndex - 1}個のNodeには到達しません。`,
       });
     }
     if (!canReachEnd.has(scene.id)) {
@@ -171,8 +180,16 @@ function inspectVariables(project: Project, findings: ProjectFinding[]): void {
     for (const node of scene.nodes) {
       if (node.type === "choice") {
         for (const choice of node.choices) {
-          if (choice.condition) usedVariableIds.add(choice.condition.variableId);
+          for (const condition of choice.condition
+            ? conditionLeaves(choice.condition)
+            : []) {
+            usedVariableIds.add(condition.variableId);
+          }
           for (const effect of choice.effects ?? []) usedVariableIds.add(effect.variableId);
+        }
+      } else if (node.type === "branch") {
+        for (const condition of conditionLeaves(node.condition)) {
+          usedVariableIds.add(condition.variableId);
         }
       } else if (node.type === "command") {
         for (const effect of node.effects) usedVariableIds.add(effect.variableId);
@@ -202,7 +219,9 @@ function collectReachableScenes(project: Project, startSceneId: string): Set<str
     const scene = scenes.get(sceneId);
     if (!scene) continue;
     reachable.add(sceneId);
-    for (const target of transitionTargets(scene)) {
+    for (const target of sceneTransitions(scene).map(
+      (transition) => transition.targetSceneId,
+    )) {
       if (!reachable.has(target)) pending.push(target);
     }
   }
@@ -212,7 +231,9 @@ function collectReachableScenes(project: Project, startSceneId: string): Set<str
 function collectScenesThatCanReachEnd(project: Project): Set<string> {
   const canReachEnd = new Set(
     project.story.scenes
-      .filter((scene) => nodesThroughFirstJump(scene).some((node) => node.type === "end"))
+      .filter((scene) =>
+        executableSceneNodes(scene).some((node) => node.type === "end"),
+      )
       .map((scene) => scene.id),
   );
   let changed = true;
@@ -221,7 +242,9 @@ function collectScenesThatCanReachEnd(project: Project): Set<string> {
     for (const scene of project.story.scenes) {
       if (
         !canReachEnd.has(scene.id) &&
-        transitionTargets(scene).some((target) => canReachEnd.has(target))
+        sceneTransitions(scene).some((transition) =>
+          canReachEnd.has(transition.targetSceneId),
+        )
       ) {
         canReachEnd.add(scene.id);
         changed = true;
@@ -229,21 +252,6 @@ function collectScenesThatCanReachEnd(project: Project): Set<string> {
     }
   }
   return canReachEnd;
-}
-
-function transitionTargets(scene: Scene): string[] {
-  return nodesThroughFirstJump(scene).flatMap((node) =>
-    node.type === "choice"
-      ? node.choices.map((choice) => choice.targetSceneId)
-      : node.type === "jump"
-        ? [node.targetSceneId]
-        : [],
-  );
-}
-
-function nodesThroughFirstJump(scene: Scene): Scene["nodes"] {
-  const jumpIndex = scene.nodes.findIndex((node) => node.type === "jump");
-  return jumpIndex < 0 ? scene.nodes : scene.nodes.slice(0, jumpIndex + 1);
 }
 
 function pushDuplicateFindings<T extends { id: string }>(

@@ -1,5 +1,6 @@
 import type {
   Choice,
+  ConditionExpression,
   Project,
   RuntimeState,
   Scene,
@@ -9,6 +10,11 @@ import type {
   VariableEffect,
   VariableValue,
 } from "../domain/types";
+import {
+  isConditionGroup,
+  MAX_CONDITION_GROUP_SIZE,
+  MIN_CONDITION_GROUP_SIZE,
+} from "../domain/conditions";
 
 const MAX_AUTOMATIC_STEPS = 1_000;
 
@@ -157,7 +163,7 @@ export function getRuntimeFrame(
     const choices: Choice[] = [];
     for (const choice of node.choices) {
       const available = choice.condition
-        ? evaluateCondition(project, state.variables, choice.condition)
+        ? evaluateConditionExpression(project, state.variables, choice.condition)
         : success(true);
       if (!available.ok) return available;
       if (available.value) choices.push(structuredClone(choice));
@@ -256,7 +262,12 @@ function settleAutomaticNodes(
       return failure("NODE_INVALID", "RuntimeのNode位置が不正です。");
     }
     const node = scene.nodes[state.nodeIndex];
-    if (!node || (node.type !== "command" && node.type !== "jump")) {
+    if (
+      !node ||
+      (node.type !== "command" &&
+        node.type !== "jump" &&
+        node.type !== "branch")
+    ) {
       return success(state);
     }
 
@@ -269,6 +280,24 @@ function settleAutomaticNodes(
       }
       state.currentSceneId = node.targetSceneId;
       state.nodeIndex = 0;
+    } else if (node.type === "branch") {
+      const matched = evaluateConditionExpression(
+        project,
+        state.variables,
+        node.condition,
+      );
+      if (!matched.ok) return matched;
+      const targetSceneId = matched.value
+        ? node.trueSceneId
+        : node.falseSceneId;
+      if (!findScene(project, targetSceneId)) {
+        return failure(
+          "SCENE_MISSING",
+          `条件分岐Nodeの遷移先シーン '${targetSceneId}' が見つかりません。`,
+        );
+      }
+      state.currentSceneId = targetSceneId;
+      state.nodeIndex = 0;
     } else {
       const effected = applyEffects(project, state.variables, node.effects);
       if (!effected.ok) return effected;
@@ -279,6 +308,36 @@ function settleAutomaticNodes(
   return failure(
     "AUTOMATIC_STEP_LIMIT",
     "自動実行Nodeが上限を超えました。シーン構成を確認してください。",
+  );
+}
+
+function evaluateConditionExpression(
+  project: Project,
+  variables: Record<string, VariableValue>,
+  condition: ConditionExpression,
+): RuntimeResult<boolean> {
+  if (!isConditionGroup(condition)) {
+    return evaluateCondition(project, variables, condition);
+  }
+  if (
+    condition.conditions.length < MIN_CONDITION_GROUP_SIZE ||
+    condition.conditions.length > MAX_CONDITION_GROUP_SIZE
+  ) {
+    return failure(
+      "VARIABLE_INVALID",
+      `複合条件は${MIN_CONDITION_GROUP_SIZE}件以上${MAX_CONDITION_GROUP_SIZE}件以下で指定してください。`,
+    );
+  }
+  const values: boolean[] = [];
+  for (const leaf of condition.conditions) {
+    const evaluated = evaluateCondition(project, variables, leaf);
+    if (!evaluated.ok) return evaluated;
+    values.push(evaluated.value);
+  }
+  return success(
+    condition.operator === "and"
+      ? values.every(Boolean)
+      : values.some(Boolean),
   );
 }
 

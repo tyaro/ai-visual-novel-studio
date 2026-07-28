@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyProjectCommand, applyProjectCommands } from "./commands";
 import { sampleProject } from "./sample-project";
+import type { BranchNode, ConditionGroup } from "./types";
 
 const now = "2026-07-22T12:00:00.000Z";
 
@@ -292,6 +293,60 @@ describe("applyProjectCommand", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "INVALID_VALUE" } });
   });
 
+  it("validates Branch targets and compound condition size", () => {
+    const project = structuredClone(sampleProject);
+    project.variables.push({
+      id: "flag",
+      name: "フラグ",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    const condition: ConditionGroup = {
+      operator: "and",
+      conditions: [{ variableId: "flag", operator: "eq", value: true }],
+    };
+    const branch: BranchNode = {
+      id: "branch-route",
+      type: "branch",
+      condition,
+      trueSceneId: "scene-prologue",
+      falseSceneId: "scene-prologue",
+    };
+
+    const invalidSize = applyProjectCommand(project, {
+      type: "story.scene.upsert",
+      payload: {
+        id: "scene-branch",
+        title: "条件分岐",
+        nodes: [branch],
+      },
+    });
+    expect(invalidSize).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+
+    condition.conditions.push({
+      variableId: "flag",
+      operator: "neq",
+      value: false,
+    });
+    branch.falseSceneId = "scene-missing";
+    const missingTarget = applyProjectCommand(project, {
+      type: "story.scene.upsert",
+      payload: {
+        id: "scene-branch",
+        title: "条件分岐",
+        nodes: [branch],
+      },
+    });
+    expect(missingTarget).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+  });
+
   it("does not delete a scene referenced by Jump", () => {
     const project = structuredClone(sampleProject);
     project.story.scenes.push({
@@ -311,6 +366,48 @@ describe("applyProjectCommand", () => {
     });
 
     expect(result).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
+  });
+
+  it("does not delete scenes or variables referenced by Branch", () => {
+    const project = structuredClone(sampleProject);
+    project.variables.push({
+      id: "flag",
+      name: "フラグ",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    project.story.scenes.push({
+      id: "scene-target",
+      title: "分岐先",
+      nodes: [],
+    });
+    project.story.scenes[0].nodes.push({
+      id: "branch-target",
+      type: "branch",
+      condition: {
+        operator: "or",
+        conditions: [
+          { variableId: "flag", operator: "eq", value: true },
+          { variableId: "flag", operator: "neq", value: false },
+        ],
+      },
+      trueSceneId: "scene-target",
+      falseSceneId: "scene-prologue",
+    });
+
+    expect(
+      applyProjectCommand(project, {
+        type: "entity.delete",
+        payload: { entityType: "scene", id: "scene-target" },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
+    expect(
+      applyProjectCommand(project, {
+        type: "entity.delete",
+        payload: { entityType: "variable", id: "flag" },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "ENTITY_IN_USE" } });
   });
 
   it("rejects changing a referenced numeric variable to boolean", () => {
@@ -501,6 +598,53 @@ describe("applyProjectCommand", () => {
           targetSceneId: "scene-prologue",
         },
       ],
+    });
+  });
+
+  it("rewrites only self Branch targets when duplicating a scene", () => {
+    const project = structuredClone(sampleProject);
+    project.variables.push({
+      id: "flag",
+      name: "フラグ",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    project.story.scenes.push({
+      id: "scene-external",
+      title: "外部",
+      nodes: [{ id: "external-end", type: "end", endingName: "外部END" }],
+    });
+    project.story.scenes[0].nodes = [
+      {
+        id: "branch-self",
+        type: "branch",
+        condition: { variableId: "flag", operator: "eq", value: true },
+        trueSceneId: "scene-prologue",
+        falseSceneId: "scene-external",
+      },
+    ];
+
+    const result = applyProjectCommand(project, {
+      type: "story.scene.duplicate",
+      payload: {
+        sourceSceneId: "scene-prologue",
+        duplicateSceneId: "scene-prologue-copy",
+        nodeIds: [
+          { sourceId: "branch-self", duplicateId: "branch-self-copy" },
+        ],
+        choiceIds: [],
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.project.story.scenes[1].nodes[0]).toMatchObject({
+      id: "branch-self-copy",
+      type: "branch",
+      trueSceneId: "scene-prologue-copy",
+      falseSceneId: "scene-external",
+      condition: { variableId: "flag" },
     });
   });
 

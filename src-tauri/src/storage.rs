@@ -1110,6 +1110,7 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
                 | StoryNode::Jump { id, .. }
+                | StoryNode::Branch { id, .. }
                 | StoryNode::End { id, .. } => id,
             };
             id == &entry.node_id
@@ -1394,6 +1395,10 @@ fn path_string(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{
+        ConditionExpression, ConditionGroup, ConditionOperator, LogicalOperator, Scene,
+        VariableCondition, VariableDefinition,
+    };
     use image::RgbaImage;
     use tempfile::tempdir;
 
@@ -1417,6 +1422,73 @@ mod tests {
         let opened = open_project(saved.root_path.clone()).unwrap();
         assert_eq!(opened.project.description, "保存テスト");
         assert!(opened.recovery.is_none());
+    }
+
+    #[test]
+    fn saves_and_opens_branch_with_compound_condition() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Branch Persistence Test".to_string(),
+        })
+        .unwrap();
+        let mut project = created.project;
+        project.variables.push(VariableDefinition {
+            id: "flag".to_string(),
+            name: "分岐フラグ".to_string(),
+            variable_type: VariableType::Boolean,
+            initial_value: VariableValue::Boolean(true),
+            description: String::new(),
+        });
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes = vec![
+            Scene {
+                id: "scene-start".to_string(),
+                title: "開始".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![StoryNode::Branch {
+                    id: "branch-route".to_string(),
+                    condition: ConditionExpression::Group(ConditionGroup {
+                        operator: LogicalOperator::And,
+                        conditions: vec![
+                            VariableCondition {
+                                variable_id: "flag".to_string(),
+                                operator: ConditionOperator::Eq,
+                                value: VariableValue::Boolean(true),
+                            },
+                            VariableCondition {
+                                variable_id: "flag".to_string(),
+                                operator: ConditionOperator::Neq,
+                                value: VariableValue::Boolean(false),
+                            },
+                        ],
+                    }),
+                    true_scene_id: "scene-end".to_string(),
+                    false_scene_id: "scene-end".to_string(),
+                }],
+            },
+            Scene {
+                id: "scene-end".to_string(),
+                title: "終了".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![StoryNode::End {
+                    id: "end".to_string(),
+                    ending_name: Some("END".to_string()),
+                }],
+            },
+        ];
+
+        save_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project: project.clone(),
+        })
+        .unwrap();
+        let opened = open_project(created.root_path).unwrap();
+
+        assert_eq!(opened.project.story, project.story);
+        assert_eq!(opened.project.variables, project.variables);
     }
 
     #[test]

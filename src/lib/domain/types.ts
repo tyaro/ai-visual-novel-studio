@@ -67,6 +67,7 @@ export type StoryNode =
   | ChoiceNode
   | CommandNode
   | JumpNode
+  | BranchNode
   | EndNode;
 
 interface BaseStoryNode {
@@ -95,7 +96,7 @@ export interface Choice {
   id: string;
   label: string;
   targetSceneId: SceneId;
-  condition?: VariableCondition;
+  condition?: ConditionExpression;
   effects?: VariableEffect[];
 }
 
@@ -107,6 +108,13 @@ export interface CommandNode extends BaseStoryNode {
 export interface JumpNode extends BaseStoryNode {
   type: "jump";
   targetSceneId: SceneId;
+}
+
+export interface BranchNode extends BaseStoryNode {
+  type: "branch";
+  condition: ConditionExpression;
+  trueSceneId: SceneId;
+  falseSceneId: SceneId;
 }
 
 export interface EndNode extends BaseStoryNode {
@@ -129,6 +137,13 @@ export interface VariableCondition {
   operator: "eq" | "neq" | "gt" | "gte" | "lt" | "lte";
   value: VariableValue;
 }
+
+export interface ConditionGroup {
+  operator: "and" | "or";
+  conditions: VariableCondition[];
+}
+
+export type ConditionExpression = VariableCondition | ConditionGroup;
 
 export interface VariableEffect {
   variableId: VariableId;

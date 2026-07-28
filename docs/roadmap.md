@@ -89,7 +89,8 @@
 
 ## M12: 分岐品質・Runtime操作性
 
-- [ ] 複合条件、条件分岐Node、分岐マップ
+- [x] AND / OR複合条件と条件分岐Node
+- [ ] シーン分岐マップ
 - [ ] 全Ending経路検査とBuild前検査ゲート
 - [ ] 複数セーブと全文Backlog
 - [ ] Auto、Skip、音量、全画面

@@ -171,6 +171,12 @@ pub enum StoryNode {
         id: String,
         target_scene_id: String,
     },
+    Branch {
+        id: String,
+        condition: ConditionExpression,
+        true_scene_id: String,
+        false_scene_id: String,
+    },
     End {
         id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,7 +191,7 @@ pub struct Choice {
     pub label: String,
     pub target_scene_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub condition: Option<VariableCondition>,
+    pub condition: Option<ConditionExpression>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<Vec<VariableEffect>>,
 }
@@ -234,6 +240,28 @@ pub struct VariableCondition {
     pub variable_id: String,
     pub operator: ConditionOperator,
     pub value: VariableValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ConditionExpression {
+    Variable(VariableCondition),
+    Group(ConditionGroup),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConditionGroup {
+    pub operator: LogicalOperator,
+    #[schemars(length(min = 2, max = 8))]
+    pub conditions: Vec<VariableCondition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LogicalOperator {
+    And,
+    Or,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -409,6 +437,7 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                 | StoryNode::Choice { id, .. }
                 | StoryNode::Command { id, .. }
                 | StoryNode::Jump { id, .. }
+                | StoryNode::Branch { id, .. }
                 | StoryNode::End { id, .. } => id,
             };
             if node_id.trim().is_empty() || !node_ids.insert(node_id.as_str()) {
@@ -463,11 +492,7 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                             ));
                         }
                         if let Some(condition) = &choice.condition {
-                            validate_variable_reference(
-                                &variable_ids,
-                                &condition.variable_id,
-                                &mut errors,
-                            );
+                            validate_condition_expression(project, condition, &mut errors);
                         }
                         if let Some(effects) = &choice.effects {
                             for effect in effects {
@@ -497,6 +522,24 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                             "Jump Nodeの遷移先Scene '{}' が存在しません。",
                             target_scene_id
                         ));
+                    }
+                }
+                StoryNode::Branch {
+                    condition,
+                    true_scene_id,
+                    false_scene_id,
+                    ..
+                } => {
+                    validate_condition_expression(project, condition, &mut errors);
+                    for (label, target_scene_id) in
+                        [("成立時", true_scene_id), ("不成立時", false_scene_id)]
+                    {
+                        if !scene_ids.contains(target_scene_id.as_str()) {
+                            errors.push(format!(
+                                "条件分岐Nodeの{label}遷移先Scene '{}' が存在しません。",
+                                target_scene_id
+                            ));
+                        }
                     }
                 }
                 StoryNode::Narration { .. } | StoryNode::End { .. } => {}
@@ -556,6 +599,69 @@ fn validate_variable_reference(
     }
 }
 
+fn validate_condition_expression(
+    project: &Project,
+    condition: &ConditionExpression,
+    errors: &mut Vec<String>,
+) {
+    match condition {
+        ConditionExpression::Variable(condition) => {
+            validate_variable_condition(project, condition, errors);
+        }
+        ConditionExpression::Group(group) => {
+            if !(2..=8).contains(&group.conditions.len()) {
+                errors.push("複合条件は2件以上8件以下で指定してください。".to_string());
+            }
+            for condition in &group.conditions {
+                validate_variable_condition(project, condition, errors);
+            }
+        }
+    }
+}
+
+fn validate_variable_condition(
+    project: &Project,
+    condition: &VariableCondition,
+    errors: &mut Vec<String>,
+) {
+    let Some(variable) = project
+        .variables
+        .iter()
+        .find(|variable| variable.id == condition.variable_id)
+    else {
+        errors.push(format!(
+            "Variable '{}' が存在しません。",
+            condition.variable_id
+        ));
+        return;
+    };
+    if !variable_value_matches_type(&variable.variable_type, &condition.value) {
+        errors.push(format!(
+            "条件が参照するVariable '{}' と比較値の型が一致しません。",
+            condition.variable_id
+        ));
+    }
+    if !matches!(
+        condition.operator,
+        ConditionOperator::Eq | ConditionOperator::Neq
+    ) && variable.variable_type != VariableType::Number
+    {
+        errors.push(format!(
+            "Variable '{}' の大小比較はnumber型でのみ使用できます。",
+            condition.variable_id
+        ));
+    }
+}
+
+fn variable_value_matches_type(variable_type: &VariableType, value: &VariableValue) -> bool {
+    matches!(
+        (variable_type, value),
+        (VariableType::String, VariableValue::String(_))
+            | (VariableType::Number, VariableValue::Number(_))
+            | (VariableType::Boolean, VariableValue::Boolean(_))
+    )
+}
+
 pub fn is_safe_relative_path(value: &str) -> bool {
     if value.trim().is_empty() || value.contains('\\') {
         return false;
@@ -611,6 +717,75 @@ mod tests {
         } = &mut project.story.scenes[0].nodes[0]
         {
             *target_scene_id = "scene-missing".to_string();
+        }
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn validates_branch_targets_and_compound_conditions() {
+        let mut project = Project::blank("テスト作品");
+        project.variables.push(VariableDefinition {
+            id: "affection".to_string(),
+            name: "好感度".to_string(),
+            variable_type: VariableType::Number,
+            initial_value: VariableValue::Number(0.0),
+            description: String::new(),
+        });
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes = vec![
+            Scene {
+                id: "scene-start".to_string(),
+                title: "開始".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![StoryNode::Branch {
+                    id: "branch-1".to_string(),
+                    condition: ConditionExpression::Group(ConditionGroup {
+                        operator: LogicalOperator::And,
+                        conditions: vec![
+                            VariableCondition {
+                                variable_id: "affection".to_string(),
+                                operator: ConditionOperator::Gte,
+                                value: VariableValue::Number(2.0),
+                            },
+                            VariableCondition {
+                                variable_id: "affection".to_string(),
+                                operator: ConditionOperator::Lt,
+                                value: VariableValue::Number(10.0),
+                            },
+                        ],
+                    }),
+                    true_scene_id: "scene-good".to_string(),
+                    false_scene_id: "scene-bad".to_string(),
+                }],
+            },
+            Scene {
+                id: "scene-good".to_string(),
+                title: "成功".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![],
+            },
+            Scene {
+                id: "scene-bad".to_string(),
+                title: "失敗".to_string(),
+                background_asset_id: None,
+                bgm_asset_id: None,
+                nodes: vec![],
+            },
+        ];
+
+        assert!(validate_project(&project).is_ok());
+        if let StoryNode::Branch {
+            condition,
+            false_scene_id,
+            ..
+        } = &mut project.story.scenes[0].nodes[0]
+        {
+            *false_scene_id = "scene-missing".to_string();
+            if let ConditionExpression::Group(group) = condition {
+                group.conditions.truncate(1);
+            }
         }
         assert!(validate_project(&project).is_err());
     }

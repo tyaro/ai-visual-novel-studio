@@ -26,6 +26,42 @@ describe("Project JSON Schema", () => {
     expect(parseProject(input)).toMatchObject({ ok: false });
   });
 
+  it("accepts Branch Nodes with bounded compound conditions", () => {
+    const input = structuredClone(sampleProject);
+    input.variables.push({
+      id: "flag",
+      name: "フラグ",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    input.story.scenes[0].nodes.push({
+      id: "branch-home",
+      type: "branch",
+      condition: {
+        operator: "and",
+        conditions: [
+          { variableId: "flag", operator: "eq", value: true },
+          { variableId: "flag", operator: "neq", value: false },
+        ],
+      },
+      trueSceneId: "scene-prologue",
+      falseSceneId: "scene-prologue",
+    });
+    expect(parseProject(input)).toMatchObject({ ok: true });
+
+    const branch = input.story.scenes[0].nodes.at(-1);
+    if (
+      !branch ||
+      branch.type !== "branch" ||
+      !("conditions" in branch.condition)
+    ) {
+      throw new Error("branch group fixture expected");
+    }
+    branch.condition.conditions.pop();
+    expect(parseProject(input)).toMatchObject({ ok: false });
+  });
+
   it("rejects an asset without a relative path", () => {
     const input = structuredClone(sampleProject) as unknown as {
       assets: Array<Record<string, unknown>>;

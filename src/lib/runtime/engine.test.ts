@@ -109,6 +109,52 @@ describe("runtime engine", () => {
     });
   });
 
+  it("evaluates AND and OR condition groups for choices", () => {
+    const project = branchingProject();
+    project.variables.push({
+      id: "promise-kept",
+      name: "約束を守った",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    const route = project.story.scenes[0].nodes[2];
+    if (route.type !== "choice") throw new Error("choice fixture expected");
+    route.choices[0].condition = {
+      operator: "and",
+      conditions: [
+        { variableId: "affection", operator: "gte", value: 2 },
+        { variableId: "promise-kept", operator: "eq", value: true },
+      ],
+    };
+    route.choices[1].condition = {
+      operator: "or",
+      conditions: [
+        { variableId: "affection", operator: "lt", value: 2 },
+        { variableId: "promise-kept", operator: "eq", value: false },
+      ],
+    };
+
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    const advanced = advanceRuntime(project, started.value);
+    if (!advanced.ok) throw new Error(advanced.error.message);
+    expect(getRuntimeFrame(project, advanced.value)).toMatchObject({
+      ok: true,
+      value: { type: "choice", choices: [{ id: "good" }] },
+    });
+
+    project.variables[1].initialValue = false;
+    const restarted = createRuntimeState(project);
+    if (!restarted.ok) throw new Error(restarted.error.message);
+    const advancedAgain = advanceRuntime(project, restarted.value);
+    if (!advancedAgain.ok) throw new Error(advancedAgain.error.message);
+    expect(getRuntimeFrame(project, advancedAgain.value)).toMatchObject({
+      ok: true,
+      value: { type: "choice", choices: [{ id: "hidden" }] },
+    });
+  });
+
   it("does not mutate state when an unavailable choice is requested", () => {
     const project = branchingProject();
     const started = createRuntimeState(project);
@@ -220,6 +266,56 @@ describe("runtime engine", () => {
     });
   });
 
+  it("routes Branch Nodes and continues automatic nodes in the selected scene", () => {
+    const project = branchingProject();
+    project.variables.push({
+      id: "promise-kept",
+      name: "約束を守った",
+      type: "boolean",
+      initialValue: true,
+      description: "",
+    });
+    project.story.scenes[0].nodes = [
+      {
+        id: "gain-before-branch",
+        type: "command",
+        effects: [{ variableId: "affection", operation: "add", value: 2 }],
+      },
+      {
+        id: "route-by-condition",
+        type: "branch",
+        condition: {
+          operator: "and",
+          conditions: [
+            { variableId: "affection", operator: "gte", value: 2 },
+            { variableId: "promise-kept", operator: "eq", value: true },
+          ],
+        },
+        trueSceneId: "good-end",
+        falseSceneId: "bad-end",
+      },
+    ];
+
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: true,
+      value: {
+        currentSceneId: "good-end",
+        nodeIndex: 0,
+        variables: { affection: 2, "promise-kept": true },
+      },
+    });
+
+    project.variables[1].initialValue = false;
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: true,
+      value: {
+        currentSceneId: "bad-end",
+        nodeIndex: 0,
+        variables: { affection: 2, "promise-kept": false },
+      },
+    });
+  });
+
   it("treats an empty Jump target as an implicit ending", () => {
     const project = branchingProject();
     project.story.scenes[0].nodes = [
@@ -245,6 +341,39 @@ describe("runtime engine", () => {
     expect(createRuntimeState(project)).toMatchObject({
       ok: false,
       error: { code: "AUTOMATIC_STEP_LIMIT" },
+    });
+  });
+
+  it("rejects malformed groups and stops circular Branch chains", () => {
+    const project = branchingProject();
+    project.story.scenes[0].nodes = [
+      {
+        id: "branch-loop",
+        type: "branch",
+        condition: {
+          operator: "and",
+          conditions: [
+            { variableId: "affection", operator: "eq", value: 0 },
+            { variableId: "affection", operator: "gte", value: 0 },
+          ],
+        },
+        trueSceneId: "start",
+        falseSceneId: "start",
+      },
+    ];
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: false,
+      error: { code: "AUTOMATIC_STEP_LIMIT" },
+    });
+
+    const branch = project.story.scenes[0].nodes[0];
+    if (branch.type !== "branch" || !("conditions" in branch.condition)) {
+      throw new Error("branch group fixture expected");
+    }
+    branch.condition.conditions = [];
+    expect(createRuntimeState(project)).toMatchObject({
+      ok: false,
+      error: { code: "VARIABLE_INVALID" },
     });
   });
 });

@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-M0〜M11まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、条件分岐とJumpを含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
+M0〜M11とM12A-1まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、AND / OR複合条件と条件分岐Nodeを含むRuntimeプレビュー、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、Windows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
 
 ## できること
 
@@ -14,8 +14,8 @@ M0〜M11まで実装済みです。Svelte製のエディター、Tauri v2デス�
 - 正本より新しい自動保存を復旧または破棄する
 - RustとTypeScriptで `schemas/project-v2.schema.json` を共有する
 - キャラクターのプロフィールと特徴を編集する
-- シーンへナレーション、台詞、選択肢、変数操作、シーン移動、終了を配置する
-- string、number、boolean変数と条件・効果を編集する
+- シーンへナレーション、台詞、選択肢、変数操作、シーン移動、条件分岐、終了を配置する
+- string、number、boolean変数と単一条件・AND / OR複合条件・効果を編集する
 - 開始シーンから分岐を試遊し、台詞履歴と変数値を確認する
 - 選択したシーンの先頭から、正式な開始地点やQuick Saveを変えずに試遊する
 - Runtimeをクイックセーブし、Projectごとにロードして再開する
@@ -135,6 +135,7 @@ my-novel/
 - [Windowsリリース完全性・署名準備設計 v0.1](docs/design/07-windows-release-integrity-v0.1.md)
 - [M10 設定資料庫・Story Bible設計 v0.1](docs/design/11-story-bible-v0.1.md)
 - [M11 長編編集・編集安全性設計 v0.1](docs/design/12-long-form-editing-safety-v0.1.md)
+- [M12 分岐品質設計 v0.1](docs/design/13-branch-quality-v0.1.md)
 - [機能面強化計画 v0.2](docs/plans/feature-enhancement-plan-v0.2.md)
 - [Windowsエディターのリリース手順](docs/releases/windows.md)
 - [MVPロードマップ](docs/roadmap.md)
