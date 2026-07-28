@@ -5,6 +5,7 @@ import {
   advanceRuntime,
   chooseRuntimeChoice,
   createRuntimeState,
+  createRuntimeStateFromScene,
   getRuntimeFrame,
   resumeRuntimeState,
 } from "./engine";
@@ -142,6 +143,42 @@ describe("runtime engine", () => {
     expect(createRuntimeState(project)).toMatchObject({
       ok: false,
       error: { code: "START_SCENE_MISSING" },
+    });
+  });
+
+  it("starts an editor preview from the requested scene with initial variables", () => {
+    const project = branchingProject();
+    project.story.scenes[1].nodes = [
+      {
+        id: "preview-command",
+        type: "command",
+        effects: [{ variableId: "affection", operation: "add", value: 4 }],
+      },
+      { id: "preview-text", type: "narration", text: "選択シーンから開始" },
+    ];
+    const before = structuredClone(project);
+
+    const result = createRuntimeStateFromScene(project, "good-end");
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        currentSceneId: "good-end",
+        nodeIndex: 1,
+        variables: { affection: 4 },
+        history: [],
+      },
+    });
+    expect(project).toEqual(before);
+    expect(project.story.startSceneId).toBe("start");
+  });
+
+  it("rejects an editor preview for a missing scene without falling back", () => {
+    expect(
+      createRuntimeStateFromScene(branchingProject(), "scene-missing"),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "SCENE_MISSING" },
     });
   });
 

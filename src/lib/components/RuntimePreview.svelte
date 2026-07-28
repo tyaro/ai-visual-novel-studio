@@ -5,6 +5,7 @@
     advanceRuntime,
     chooseRuntimeChoice,
     createRuntimeState,
+    createRuntimeStateFromScene,
     getRuntimeFrame,
     resumeRuntimeState,
     type RuntimeFrame,
@@ -16,16 +17,31 @@
   export let gateway: ProjectGateway;
   export let thumbnails: Record<string, string>;
   export let onnotify: (message: string, kind: "success" | "error") => void;
+  export let scenePreviewRequest: {
+    requestId: number;
+    sceneId: string;
+  } | null = null;
 
   let runtimeState: RuntimeState | null = null;
   let runtimeRevision = "";
   let runtimeMessage = "開始ボタンで最初から試遊できます。";
   let saveBusy = false;
+  let handledScenePreviewRequestId = 0;
+  let runtimeOrigin:
+    | { type: "project" }
+    | { type: "scene"; sceneId: string } = { type: "project" };
 
   $: if (runtimeState && runtimeRevision !== project.updatedAt) {
     runtimeState = null;
     runtimeRevision = project.updatedAt;
+    runtimeOrigin = { type: "project" };
     runtimeMessage = "Projectが変更されたためプレビューをリセットしました。";
+  }
+  $: if (
+    scenePreviewRequest &&
+    scenePreviewRequest.requestId !== handledScenePreviewRequestId
+  ) {
+    startScenePreview(scenePreviewRequest);
   }
   $: frameResult = runtimeState ? getRuntimeFrame(project, runtimeState) : null;
   $: frame = frameResult?.ok ? frameResult.value : null;
@@ -41,7 +57,38 @@
       : undefined;
 
   function startRuntime(): void {
-    acceptState(createRuntimeState(project), "Runtimeを開始しました。");
+    if (acceptState(createRuntimeState(project), "開始SceneからRuntimeを開始しました。")) {
+      runtimeOrigin = { type: "project" };
+    }
+  }
+
+  function startScenePreview(request: {
+    requestId: number;
+    sceneId: string;
+  }): void {
+    handledScenePreviewRequestId = request.requestId;
+    const scene = project.story.scenes.find(
+      (candidate) => candidate.id === request.sceneId,
+    );
+    if (
+      acceptState(
+        createRuntimeStateFromScene(project, request.sceneId),
+        `「${scene?.title ?? request.sceneId}」の先頭からSceneプレビューを開始しました。`,
+      )
+    ) {
+      runtimeOrigin = { type: "scene", sceneId: request.sceneId };
+    }
+  }
+
+  function restartRuntime(): void {
+    if (runtimeOrigin.type === "scene") {
+      startScenePreview({
+        requestId: handledScenePreviewRequestId,
+        sceneId: runtimeOrigin.sceneId,
+      });
+      return;
+    }
+    startRuntime();
   }
 
   function advance(): void {
@@ -57,18 +104,26 @@
     acceptState(chooseRuntimeChoice(project, runtimeState, choiceId));
   }
 
-  function acceptState(result: RuntimeResult<RuntimeState>, message?: string): void {
+  function acceptState(
+    result: RuntimeResult<RuntimeState>,
+    message?: string,
+  ): boolean {
     if (!result.ok) {
       runtimeMessage = result.error.message;
       onnotify(result.error.message, "error");
-      return;
+      return false;
     }
     runtimeState = result.value;
     runtimeRevision = project.updatedAt;
     if (message) runtimeMessage = message;
+    return true;
   }
 
   async function quickSave(): Promise<void> {
+    if (runtimeOrigin.type === "scene") {
+      onnotify("SceneプレビューはQuick Saveへ保存できません。", "error");
+      return;
+    }
     if (!runtimeState) {
       onnotify("先にRuntimeを開始してください。", "error");
       return;
@@ -107,6 +162,7 @@
       if (!resumed.ok) throw resumed.error;
       runtimeState = resumed.value;
       runtimeRevision = project.updatedAt;
+      runtimeOrigin = { type: "project" };
       runtimeMessage = "クイックセーブから再開しました。";
       onnotify("クイックセーブをロードしました。", "success");
     } catch (error) {
@@ -121,6 +177,7 @@
   function resetRuntime(): void {
     runtimeState = null;
     runtimeRevision = project.updatedAt;
+    runtimeOrigin = { type: "project" };
     runtimeMessage = "Runtimeをリセットしました。";
   }
 
@@ -152,7 +209,13 @@
     </div>
     <div class="preview-tools">
       <span>{project.settings.gameWidth} × {project.settings.gameHeight}</span>
-      <span class:running={runtimeState} class="runtime-pill">{runtimeState ? "RUNNING" : "READY"}</span>
+      <span class:running={runtimeState} class="runtime-pill">
+        {runtimeState
+          ? runtimeOrigin.type === "scene"
+            ? "SCENE PREVIEW"
+            : "RUNNING"
+          : "READY"}
+      </span>
     </div>
   </div>
 
@@ -182,7 +245,7 @@
           <div class="ending-card">
             <span>THE END</span>
             <strong>{frame.endingName ?? (frame.implicit ? "シーン終了" : "物語の終わり")}</strong>
-            <button type="button" onclick={startRuntime}>最初から</button>
+            <button type="button" onclick={restartRuntime}>最初から</button>
           </div>
         {:else if frame?.type === "text"}
           <button class="novel-box" type="button" onclick={advance} aria-label="次のテキストへ">
@@ -207,8 +270,8 @@
       </button>
       <span>{runtimeMessage}</span>
       <div class="control-spacer"></div>
-      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy}>Save</button>
-      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy}>Load</button>
+      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene"}>Save</button>
+      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene"}>Load</button>
       <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
     </div>
   </div>

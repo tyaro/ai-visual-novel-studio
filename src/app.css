@@ -99,7 +99,7 @@ button { color: inherit; }
 .panel { min-width: 0; background: var(--panel); }
 .chat-panel { display: grid; grid-template-rows: auto 1fr auto; border-right: 1px solid var(--line); }
 .creation-panel { min-height: 0; display: grid; grid-template-rows: auto 1fr; border-right: 1px solid var(--line); }
-.studio-mode-tabs { min-height: 47px; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px; gap: 3px; border-bottom: 1px solid var(--line); background: #111219; }
+.studio-mode-tabs { min-height: 47px; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); padding: 6px 8px; gap: 3px; border-bottom: 1px solid var(--line); background: #111219; }
 .studio-mode-tabs button { display: flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: 7px; color: #737684; background: transparent; cursor: pointer; font-size: 8px; font-weight: 600; }
 .studio-mode-tabs button span { color: #8479c6; font-size: 9px; }
 .studio-mode-tabs button:hover { color: #b2b4bf; background: rgba(255,255,255,.035); }

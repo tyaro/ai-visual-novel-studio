@@ -27,6 +27,7 @@
     copySceneNote: boolean,
   ) => boolean;
   export let onduplicatenode: (command: DuplicateNodeCommand) => boolean;
+  export let onpreviewscene: (sceneId: string) => void = () => undefined;
   export let sceneNoteIds: string[] = [];
   export let focusSceneId = "";
   export let focusNodeId = "";
@@ -147,6 +148,12 @@
   function setStartScene(): void {
     if (!draft || isNew) return;
     oncommand({ type: "story.start.set", payload: { sceneId: draft.id } });
+  }
+
+  function previewScene(): void {
+    if (!draft || isNew) return;
+    const sceneId = draft.id;
+    onrequesttransition(() => onpreviewscene(sceneId));
   }
 
   function duplicateScene(): void {
@@ -570,6 +577,7 @@
         <div class="scene-form-heading">
           <div><span>SCENE SETTINGS</span><h3>{draft.title}</h3></div>
           <div class="heading-actions">
+            <button type="button" onclick={previewScene} disabled={isNew}>▶ このSceneをプレビュー</button>
             {#if !isNew && project.story.startSceneId !== draft.id}<button type="button" onclick={setStartScene}>開始地点にする</button>{/if}
             <button type="button" onclick={duplicateScene} disabled={isNew}>複製</button>
             <button class="danger" type="button" onclick={deleteScene}>削除</button>

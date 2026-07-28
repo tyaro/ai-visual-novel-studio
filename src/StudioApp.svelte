@@ -9,6 +9,7 @@
   import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
   import ProjectInspector from "./lib/components/ProjectInspector.svelte";
+  import ProjectSettingsEditor from "./lib/components/ProjectSettingsEditor.svelte";
   import ProjectSearchModal from "./lib/components/ProjectSearchModal.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
@@ -52,6 +53,7 @@
   import { findAssetReferences } from "./lib/domain/asset-references";
   import {
     applyProjectCommand,
+    applyProjectCommands,
     type DuplicateNodeCommand,
     type DuplicateSceneCommand,
     type ProjectCommand,
@@ -145,8 +147,19 @@
   let inspectorVisible = false;
   let inspectionRevision = 0;
   let editorRevision = 0;
-  let editorMode: "chat" | "bible" | "characters" | "story" | "variables" = "chat";
+  let editorMode:
+    | "chat"
+    | "bible"
+    | "characters"
+    | "story"
+    | "variables"
+    | "settings" = "chat";
   let editorFocus: ProjectSearchTarget | null = null;
+  let scenePreviewRequest: {
+    requestId: number;
+    sceneId: string;
+  } | null = null;
+  let scenePreviewRequestId = 0;
   let projectSearchVisible = false;
   let activeDraftGuard: EditorDraftGuard | null = null;
   let pendingDraftTransition: {
@@ -884,6 +897,18 @@
     return applyProjectTransition(commandLabel(command), result.project);
   }
 
+  function handleProjectCommands(
+    label: string,
+    commands: ProjectCommand[],
+  ): boolean {
+    const result = applyProjectCommands(project, commands);
+    if (!result.ok) {
+      notify(result.error.message, "error");
+      return false;
+    }
+    return applyProjectTransition(label, result.project);
+  }
+
   function handleStoryBibleCommand(command: StoryBibleCommand): boolean {
     const result = applyStoryBibleCommand(storyBible, command, project);
     if (!result.ok) {
@@ -958,6 +983,18 @@
     editorRevision += 1;
     notify("Nodeを複製しました。", "success");
     return true;
+  }
+
+  function handleScenePreview(sceneId: string): void {
+    if (!project.story.scenes.some((scene) => scene.id === sceneId)) {
+      notify("プレビュー対象のSceneが見つかりません。", "error");
+      return;
+    }
+    scenePreviewRequestId += 1;
+    scenePreviewRequest = {
+      requestId: scenePreviewRequestId,
+      sceneId,
+    };
   }
 
   function applyProjectTransition(
@@ -1578,6 +1615,7 @@
         <button class:active={editorMode === "characters"} type="button" onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
         <button class:active={editorMode === "story"} type="button" onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
         <button class:active={editorMode === "variables"} type="button" onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
+        <button class:active={editorMode === "settings"} type="button" onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
       </nav>
 
       <div class="creation-content">
@@ -1770,11 +1808,12 @@
               oncommand={handleProjectCommand}
               onduplicatescene={handleDuplicateScene}
               onduplicatenode={handleDuplicateNode}
+              onpreviewscene={handleScenePreview}
               onguardchange={handleDraftGuardChange}
               onrequesttransition={requestDraftTransition}
             />
           {/key}
-        {:else}
+        {:else if editorMode === "variables"}
           {#key editorRevision}
             <VariableEditor
               {project}
@@ -1786,6 +1825,14 @@
               onrequesttransition={requestDraftTransition}
             />
           {/key}
+        {:else}
+          {#key editorRevision}
+            <ProjectSettingsEditor
+              {project}
+              oncommands={handleProjectCommands}
+              onguardchange={handleDraftGuardChange}
+            />
+          {/key}
         {/if}
       </div>
     </section>
@@ -1795,6 +1842,7 @@
       rootPath={session?.rootPath ?? null}
       {gateway}
       {thumbnails}
+      {scenePreviewRequest}
       onnotify={notify}
     />
   </main>

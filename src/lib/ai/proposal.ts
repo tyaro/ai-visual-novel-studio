@@ -83,12 +83,16 @@ export function commandLabel(command: ProjectCommand): string {
 
 function diffProjects(source: Project, target: Project): AiDiffItem[] {
   const changes: AiDiffItem[] = [];
-  if (source.title !== target.title) {
+  if (source.title !== target.title || source.description !== target.description) {
+    const label =
+      source.title !== target.title
+        ? `作品名: ${source.title} → ${target.title}`
+        : "作品説明";
     changes.push({
       kind: "updated",
       entity: "project",
       id: source.id,
-      label: `作品名: ${source.title} → ${target.title}`,
+      label,
     });
   }
   diffEntities(

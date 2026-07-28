@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyProjectCommand } from "./commands";
+import { applyProjectCommand, applyProjectCommands } from "./commands";
 import { sampleProject } from "./sample-project";
 
 const now = "2026-07-22T12:00:00.000Z";
@@ -18,6 +18,67 @@ describe("applyProjectCommand", () => {
     expect(result.project.title).toBe("夏空メモリーズ");
     expect(result.project.updatedAt).toBe(now);
     expect(source.title).toBe("春風メモリーズ");
+  });
+
+  it("updates project details and display settings atomically", () => {
+    const source = structuredClone(sampleProject);
+    const result = applyProjectCommands(
+      source,
+      [
+        {
+          type: "project.rename",
+          payload: {
+            title: " 夏空メモリーズ ",
+            description: " 夏の物語 ",
+          },
+        },
+        {
+          type: "settings.update",
+          payload: {
+            gameWidth: 1600,
+            gameHeight: 900,
+            textSpeed: 24,
+            windowTitle: " 夏空メモリーズ ",
+          },
+        },
+      ],
+      now,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.project).toMatchObject({
+      title: "夏空メモリーズ",
+      description: "夏の物語",
+      updatedAt: now,
+      settings: {
+        gameWidth: 1600,
+        gameHeight: 900,
+        textSpeed: 24,
+        windowTitle: "夏空メモリーズ",
+      },
+    });
+    expect(source).toEqual(sampleProject);
+  });
+
+  it("does not partially apply a project settings command batch", () => {
+    const source = structuredClone(sampleProject);
+    const result = applyProjectCommands(source, [
+      {
+        type: "project.rename",
+        payload: { title: "変更されない作品名", description: "変更されない説明" },
+      },
+      {
+        type: "settings.update",
+        payload: { windowTitle: "  " },
+      },
+    ]);
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+    expect(source).toEqual(sampleProject);
   });
 
   it("upserts a character", () => {

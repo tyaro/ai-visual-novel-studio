@@ -350,6 +350,20 @@ interface JumpNode {
 - Projectの正式な`startSceneId`は変更しない。
 - Runtime SaveやGame.exeの進行へ影響させない。
 - Node途中開始、任意の変数注入、演出状態注入は行わない。
+- `createRuntimeStateFromScene(project, sceneId)`をEditor専用の開始境界とし、正式な`createRuntimeState(project)`は従来どおり`startSceneId`だけを使用する。
+- Sceneプレビュー要求はProjectへ保存しない一時UI状態とし、同じSceneを続けて要求しても毎回初期状態から再開する。
+- Sceneプレビュー中はQuick Save / Loadを無効にし、終了画面の「最初から」は同じ対象Sceneから再開する。
+- Project変更時は通常プレビューと同様にRuntime Stateを破棄する。
+- 未適用のScene下書きがある場合は共通のApply / Discard / Stayを経由し、正本に存在しない新規SceneはApply前にプレビューできない。
+- 対象Sceneが存在しない場合は`SCENE_MISSING`として開始せず、正式な開始Sceneへ暗黙にフォールバックしない。
+
+### 選択Sceneプレビュー受け入れ条件
+
+- Story Editorの選択Sceneから先頭プレビューを開始できる。
+- Variable、履歴、Node位置は毎回初期状態になり、先頭のCommand / Jumpも通常Runtimeと同じ規則で処理される。
+- Sceneプレビューの開始・進行・ResetでProject、`startSceneId`、Quick Save、Game.exeの状態を変更しない。
+- 下書き保護と存在確認を回避してプレビューできない。
+- 正式な「プレビュー開始」とQuick Loadは従来どおりProjectの`startSceneId`を使用する。
 
 ## 10. Project基本設定とOSプレイヤー設定
 
@@ -363,7 +377,24 @@ Projectへ保存する項目:
 - 既定テキスト速度
 - ウィンドウタイトル
 
-既存のProject Commandと`settings.update`を使用する。
+作品設定を独立した制作モードとして表示し、未適用下書き保護を登録する。
+
+- タイトルと説明は`project.rename`、表示設定は`settings.update`を使用する。
+- `project.rename`は後方互換を保ったまま任意の`description`を受け取れるようにし、説明が指定された場合だけ更新する。
+- UIのApplyでは両CommandをProjectのCloneへ順番に検証し、すべて成功した場合だけ正本へ反映する。
+- 一回のApplyは共通編集履歴の一件とし、Undo / Redoと自動保存の対象にする。
+- タイトル、説明、ウィンドウタイトルは前後空白を除去する。
+- タイトルとウィンドウタイトルは必須、幅・高さは正の整数、テキスト速度は0以上の有限値とする。
+- `locale`はM11では表示・変更せず、現在値を維持する。
+- Project切替、制作モード切替、Undo / Redo、Build、再読込、終了では他Editorと同じApply / Discard / Stayを使用する。
+
+### Project基本設定受け入れ条件
+
+- タイトル、説明、ゲーム幅・高さ、既定テキスト速度、ウィンドウタイトルを一画面で閲覧・編集できる。
+- 不正値はApplyできず、Project Command境界でも拒否される。
+- Apply途中のCommandが失敗してもProjectを部分更新しない。
+- 一回のApplyをUndo / Redo一回で戻し、再適用できる。
+- Project JSONとBuildへ設定が反映され、OSプレイヤー設定は混在しない。
 
 ### M12のOSプレイヤー設定
 
@@ -427,8 +458,12 @@ Projectへ保存しない項目:
 
 ### M11C-2 プレビュー・設定
 
-- 選択Sceneプレビュー
-- Project基本設定UI
+- [x] Editor専用Scene開始境界とRuntimeモード
+- [x] Story EditorのSceneプレビュー操作と下書き保護
+- [x] Project基本設定Editor
+- [x] Project基本情報・表示設定の原子的Command適用
+- [x] 共通履歴、Undo / Redo、自動保存
+- [x] 自動テスト、製品ビルド、実画面確認
 
 ## 12. テスト方針
 

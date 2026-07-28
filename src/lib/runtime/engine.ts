@@ -62,7 +62,23 @@ export function createRuntimeState(project: Project): RuntimeResult<RuntimeState
   if (!startSceneId || !project.story.scenes.some((scene) => scene.id === startSceneId)) {
     return failure("START_SCENE_MISSING", "開始シーンを設定してください。");
   }
+  return createInitialRuntimeState(project, startSceneId);
+}
 
+export function createRuntimeStateFromScene(
+  project: Project,
+  sceneId: string,
+): RuntimeResult<RuntimeState> {
+  if (!findScene(project, sceneId)) {
+    return failure("SCENE_MISSING", `プレビュー対象シーン '${sceneId}' が見つかりません。`);
+  }
+  return createInitialRuntimeState(project, sceneId);
+}
+
+function createInitialRuntimeState(
+  project: Project,
+  sceneId: string,
+): RuntimeResult<RuntimeState> {
   const variables: Record<string, VariableValue> = {};
   for (const definition of project.variables) {
     if (!matchesVariableType(definition, definition.initialValue)) {
@@ -75,7 +91,7 @@ export function createRuntimeState(project: Project): RuntimeResult<RuntimeState
   }
 
   return settleAutomaticNodes(project, {
-    currentSceneId: startSceneId,
+    currentSceneId: sceneId,
     nodeIndex: 0,
     variables,
     history: [],

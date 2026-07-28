@@ -56,10 +56,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - Character、Variable、Story、Story Bibleの未適用下書き保護
 - 立ち絵表情・Dialogue Voice割当、Asset表示名変更・安全な登録解除
 - Windowsインストーラー、成果物完全性・署名検証
+- Scene / Node複製、横断検索、Jumpによる通常遷移
+- 選択SceneプレビューとProject基本設定
 
 ### 残っている主要課題
 
-- シーン・Nodeの複製、検索、通常遷移
 - 分岐網羅、複合条件、Ending経路の可視化
 - 複数セーブ、Auto、Skip、全文Backlog、音量、全画面
 - SE、画面切替、複数立ち絵などの演出
@@ -156,13 +157,12 @@ OSプレイヤー設定
 2. M11A-2 下書き離脱保護（完了）
 3. M11B-1 立ち絵・Voice・Asset管理（完了）
 4. M11B-2 複製と横断検索（完了）
-5. M11C-1 Schema v2とJump Node
-6. M11C-2 選択シーンプレビュー
-7. M11C-3 Project基本設定
-8. M12A 分岐品質
-9. M12B Runtime操作性
-10. M13A 演出
-11. M13B AI拡張
+5. M11C-1 Schema v2とJump Node（完了）
+6. M11C-2 選択シーンプレビューとProject基本設定（完了）
+7. M12A 分岐品質
+8. M12B Runtime操作性
+9. M13A 演出
+10. M13B AI拡張
 
 各項目は設計、ドメイン、保存、UI、テスト、実画面確認を一つの完了単位とする。
 
@@ -178,4 +178,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM11C-1「Project Schema v2とJump Node」を実装する。詳細は`docs/design/12-long-form-editing-safety-v0.1.md`で定義する。
+次はM12A「分岐品質」を実装する。複合条件、条件分岐Node、分岐マップ、Ending経路検査、Build前検査ゲートを詳細設計する。

@@ -294,6 +294,11 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
     required(&project.title, "Project.title", &mut errors);
     required(&project.created_at, "Project.createdAt", &mut errors);
     required(&project.updated_at, "Project.updatedAt", &mut errors);
+    required(
+        &project.settings.window_title,
+        "ProjectSettings.windowTitle",
+        &mut errors,
+    );
     if project.settings.game_width == 0 || project.settings.game_height == 0 {
         errors.push("ゲーム画面の幅と高さは1以上である必要があります。".to_string());
     }
@@ -576,6 +581,13 @@ mod tests {
     fn rejects_unknown_schema_version() {
         let mut project = Project::blank("テスト作品");
         project.schema_version = 99;
+        assert!(validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn rejects_blank_window_title() {
+        let mut project = Project::blank("テスト作品");
+        project.settings.window_title = "  ".to_string();
         assert!(validate_project(&project).is_err());
     }
 

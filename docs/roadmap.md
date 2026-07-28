@@ -84,8 +84,8 @@
 - [x] 未適用フォームのApply / Discard / Stay
 - [x] 立ち絵表情・Voice・Asset管理
 - [x] Scene / Node複製と横断検索
-- [ ] Project Schema v2とJump Node
-- [ ] 選択SceneプレビューとProject基本設定
+- [x] Project Schema v2とJump Node
+- [x] 選択SceneプレビューとProject基本設定
 
 ## M12: 分岐品質・Runtime操作性
 

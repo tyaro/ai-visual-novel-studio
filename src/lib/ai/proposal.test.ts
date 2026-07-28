@@ -66,6 +66,31 @@ describe("previewAiProposal", () => {
     expect(source.title).toBe(sampleProject.title);
   });
 
+  it("reports a description-only project update", () => {
+    const source = structuredClone(sampleProject);
+    const result = previewAiProposal(
+      source,
+      proposal([
+        {
+          type: "project.rename",
+          payload: { title: source.title, description: "新しい作品説明" },
+        },
+      ]),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.preview.nextProject.description).toBe("新しい作品説明");
+    expect(result.preview.changes).toEqual([
+      {
+        kind: "updated",
+        entity: "project",
+        id: source.id,
+        label: "作品説明",
+      },
+    ]);
+  });
+
   it("reports additions, updates, and deletions", () => {
     const source = structuredClone(sampleProject);
     source.characters.push({

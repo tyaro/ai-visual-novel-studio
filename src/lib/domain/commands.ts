@@ -41,7 +41,10 @@ export type DuplicateNodeCommand = {
 };
 
 export type ProjectCommand =
-  | { type: "project.rename"; payload: { title: string } }
+  | {
+      type: "project.rename";
+      payload: { title: string; description?: string };
+    }
   | { type: "character.upsert"; payload: Character }
   | { type: "asset.upsert"; payload: Asset }
   | { type: "story.scene.upsert"; payload: Scene }
@@ -86,6 +89,9 @@ export function applyProjectCommand(
         return invalid("プロジェクト名を空にすることはできません。");
       }
       project.title = command.payload.title.trim();
+      if (command.payload.description !== undefined) {
+        project.description = command.payload.description.trim();
+      }
       break;
     }
 
@@ -188,6 +194,10 @@ export function applyProjectCommand(
       if (!Number.isFinite(settings.textSpeed) || settings.textSpeed < 0) {
         return invalid("テキスト速度は0以上で指定してください。");
       }
+      if (isBlank(settings.windowTitle)) {
+        return invalid("ウィンドウタイトルを空にすることはできません。");
+      }
+      settings.windowTitle = settings.windowTitle.trim();
       project.settings = settings;
       break;
     }
@@ -206,6 +216,20 @@ export function applyProjectCommand(
   }
 
   project.updatedAt = now;
+  return { ok: true, project };
+}
+
+export function applyProjectCommands(
+  source: Project,
+  commands: ProjectCommand[],
+  now = new Date().toISOString(),
+): CommandResult {
+  let project = structuredClone(source);
+  for (const command of commands) {
+    const result = applyProjectCommand(project, command, now);
+    if (!result.ok) return result;
+    project = result.project;
+  }
   return { ok: true, project };
 }
 
