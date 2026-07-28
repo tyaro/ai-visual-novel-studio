@@ -1,9 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { assertProject } from "../domain/schema";
-import type { RuntimeState } from "../domain/types";
-import { isTauriRuntime } from "../project/gateway";
+import type { RuntimeSaveSummary, RuntimeState } from "../domain/types";
+import {
+  assertRuntimeSaveSummaries,
+  assertRuntimeState,
+  isTauriRuntime,
+} from "../project/gateway";
+import { RUNTIME_SAVE_SLOTS } from "./saves";
 import type {
   GameProgressLoadRequest,
+  GameProgressListRequest,
   GameProgressReceipt,
   GameProgressRequest,
   GameRuntimeGateway,
@@ -37,15 +43,96 @@ export async function getLaunchContext(): Promise<LaunchContext> {
 }
 
 export function createGameRuntimeGateway(): GameRuntimeGateway {
-  return {
-    loadAsset(relativePath: string): Promise<string> {
-      return invoke<string>("load_game_asset", { relativePath });
-    },
-    saveProgress(request: GameProgressRequest): Promise<GameProgressReceipt> {
-      return invoke<GameProgressReceipt>("save_game_progress", { request });
-    },
-    loadProgress(request: GameProgressLoadRequest): Promise<RuntimeState> {
-      return invoke<RuntimeState>("load_game_progress", { request });
-    },
-  };
+  return isTauriRuntime()
+    ? new TauriGameRuntimeGateway()
+    : new BrowserGameRuntimeGateway();
+}
+
+class TauriGameRuntimeGateway implements GameRuntimeGateway {
+  loadAsset(relativePath: string): Promise<string> {
+    return invoke<string>("load_game_asset", { relativePath });
+  }
+
+  saveProgress(request: GameProgressRequest): Promise<GameProgressReceipt> {
+    return invoke<GameProgressReceipt>("save_game_progress", { request });
+  }
+
+  async loadProgress(
+    request: GameProgressLoadRequest,
+  ): Promise<RuntimeState> {
+    return assertRuntimeState(await invoke("load_game_progress", { request }));
+  }
+
+  async listProgress(
+    request: GameProgressListRequest,
+  ): Promise<RuntimeSaveSummary[]> {
+    return assertRuntimeSaveSummaries(
+      await invoke("list_game_progress", { request }),
+    );
+  }
+
+  async deleteProgress(request: GameProgressLoadRequest): Promise<void> {
+    await invoke("delete_game_progress", { request });
+  }
+}
+
+interface BrowserGameSave {
+  savedAt: string;
+  state: RuntimeState;
+}
+
+const browserGameSaves = new Map<string, BrowserGameSave>();
+
+export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
+  async loadAsset(_relativePath: string): Promise<string> {
+    throw new Error("ブラウザーデモではパッケージ内アセットを読み込めません。");
+  }
+
+  async saveProgress(
+    request: GameProgressRequest,
+  ): Promise<GameProgressReceipt> {
+    const savedAt = new Date().toISOString();
+    browserGameSaves.set(gameSaveKey(request.projectId, request.slot), {
+      savedAt,
+      state: assertRuntimeState(request.state),
+    });
+    return { slot: request.slot, savedAt };
+  }
+
+  async loadProgress(
+    request: GameProgressLoadRequest,
+  ): Promise<RuntimeState> {
+    const saved = browserGameSaves.get(
+      gameSaveKey(request.projectId, request.slot),
+    );
+    if (!saved) throw new Error("セーブデータがありません。");
+    return structuredClone(saved.state);
+  }
+
+  async listProgress(
+    request: GameProgressListRequest,
+  ): Promise<RuntimeSaveSummary[]> {
+    return RUNTIME_SAVE_SLOTS.flatMap((slot): RuntimeSaveSummary[] => {
+      const saved = browserGameSaves.get(
+        gameSaveKey(request.projectId, slot),
+      );
+      return saved
+        ? [{
+            slot,
+            status: "ready",
+            savedAt: saved.savedAt,
+            currentSceneId: saved.state.currentSceneId,
+            historyCount: saved.state.history.length,
+          }]
+        : [];
+    });
+  }
+
+  async deleteProgress(request: GameProgressLoadRequest): Promise<void> {
+    browserGameSaves.delete(gameSaveKey(request.projectId, request.slot));
+  }
+}
+
+function gameSaveKey(projectId: string, slot: string): string {
+  return `${projectId}::${slot}`;
 }

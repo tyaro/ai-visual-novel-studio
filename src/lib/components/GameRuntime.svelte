@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { Asset, Project, RuntimeState } from "../domain/types";
+  import type {
+    Asset,
+    Project,
+    RuntimeSaveSummary,
+    RuntimeState,
+  } from "../domain/types";
   import { createGameRuntimeGateway } from "../runtime/gateway";
+  import RuntimeLibrary from "./RuntimeLibrary.svelte";
   import {
     advanceRuntime,
     chooseRuntimeChoice,
@@ -20,6 +26,8 @@
   let runtimeMessage = "Startを押して物語を始めてください。";
   let assetUrls: Record<string, string> = {};
   let saveBusy = false;
+  let saveSummaries: RuntimeSaveSummary[] = [];
+  let runtimeLibraryTab: "save" | "load" | "backlog" | null = null;
   let menuOpen = false;
   let displayedText = "";
   let displayedNodeId = "";
@@ -85,6 +93,11 @@
   }
 
   async function quickSave(): Promise<void> {
+    await saveGameSlot("quick");
+    menuOpen = false;
+  }
+
+  async function saveGameSlot(slot: string): Promise<void> {
     if (!runtimeState) {
       runtimeMessage = "物語を開始してからセーブしてください。";
       return;
@@ -93,11 +106,11 @@
     try {
       const receipt = await gateway.saveProgress({
         projectId: project.id,
-        slot: "quick",
+        slot,
         state: structuredClone(runtimeState),
       });
-      runtimeMessage = `${formatTime(receipt.savedAt)} にQuick Saveしました。`;
-      menuOpen = false;
+      runtimeMessage = `${formatTime(receipt.savedAt)} に${saveSlotLabel(slot)}へ保存しました。`;
+      await refreshGameSaves();
     } catch (error) {
       runtimeMessage = errorMessage(error);
     } finally {
@@ -106,17 +119,54 @@
   }
 
   async function quickLoad(): Promise<void> {
+    await loadGameSlot("quick");
+  }
+
+  async function loadGameSlot(slot: string): Promise<void> {
     saveBusy = true;
     try {
       const loaded = await gateway.loadProgress({
         projectId: project.id,
-        slot: "quick",
+        slot,
       });
       const resumed = resumeRuntimeState(project, loaded);
       if (!resumed.ok) throw resumed.error;
       runtimeState = resumed.value;
-      runtimeMessage = "Quick Saveから再開しました。";
+      runtimeMessage = `${saveSlotLabel(slot)}から再開しました。`;
       menuOpen = false;
+      runtimeLibraryTab = null;
+    } catch (error) {
+      runtimeMessage = errorMessage(error);
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  async function openRuntimeLibrary(
+    tab: "save" | "load" | "backlog",
+  ): Promise<void> {
+    menuOpen = false;
+    runtimeLibraryTab = tab;
+    await refreshGameSaves();
+  }
+
+  async function refreshGameSaves(): Promise<void> {
+    saveBusy = true;
+    try {
+      saveSummaries = await gateway.listProgress({ projectId: project.id });
+    } catch (error) {
+      runtimeMessage = errorMessage(error);
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  async function deleteGameSlot(slot: string): Promise<void> {
+    saveBusy = true;
+    try {
+      await gateway.deleteProgress({ projectId: project.id, slot });
+      runtimeMessage = `${saveSlotLabel(slot)}を削除しました。`;
+      await refreshGameSaves();
     } catch (error) {
       runtimeMessage = errorMessage(error);
     } finally {
@@ -126,11 +176,16 @@
 
   function restart(): void {
     if (runtimeState && !window.confirm("現在の進行を破棄して最初から始めますか？")) return;
+    runtimeLibraryTab = null;
     startRuntime();
   }
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLInputElement) return;
+    if (runtimeLibraryTab) {
+      if (event.key === "Escape") runtimeLibraryTab = null;
+      return;
+    }
     if (event.key === "Escape") {
       menuOpen = !menuOpen;
       return;
@@ -217,6 +272,12 @@
       minute: "2-digit",
       second: "2-digit",
     }).format(new Date(value));
+  }
+
+  function saveSlotLabel(slot: string): string {
+    return slot === "quick"
+      ? "Quick Save"
+      : `Save ${slot.split("-")[1] ?? slot}`;
   }
 </script>
 
@@ -305,17 +366,18 @@
           <button type="button" onclick={quickLoad} disabled={saveBusy}>
             <strong>Quick Load</strong><span>保存した場面から再開</span>
           </button>
+          <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={saveBusy}>
+            <strong>Save Slots</strong><span>8件の手動セーブを管理</span>
+          </button>
+          <button type="button" onclick={() => void openRuntimeLibrary("load")} disabled={saveBusy}>
+            <strong>Load Slots</strong><span>保存した進行を一覧から選択</span>
+          </button>
+          <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>
+            <strong>Backlog</strong><span>既読本文を最初から確認</span>
+          </button>
           <button type="button" onclick={restart}>
             <strong>Restart</strong><span>物語を最初から始める</span>
           </button>
-          {#if runtimeState?.history.length}
-            <div class="history">
-              <span>BACKLOG</span>
-              {#each runtimeState.history.slice(-8).reverse() as entry}
-                <p>{entry.text}</p>
-              {/each}
-            </div>
-          {/if}
         </div>
       </div>
     {/if}
@@ -328,6 +390,21 @@
     {#if voiceUrl}<audio src={voiceUrl} autoplay></audio>{/if}
   {/key}
 </main>
+
+{#if runtimeLibraryTab}
+  <RuntimeLibrary
+    {project}
+    state={runtimeState}
+    summaries={saveSummaries}
+    initialTab={runtimeLibraryTab}
+    busy={saveBusy}
+    canSave={true}
+    onclose={() => (runtimeLibraryTab = null)}
+    onsave={saveGameSlot}
+    onload={loadGameSlot}
+    ondelete={deleteGameSlot}
+  />
+{/if}
 
 <style>
   :global(body) { overflow: hidden; }
@@ -614,9 +691,6 @@
   .game-menu > button:disabled { opacity: .35; }
   .game-menu > button strong { font-size: 12px; }
   .game-menu > button span { color: #777281; font-size: 9px; }
-  .history { margin-top: 24px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,.08); }
-  .history > span { color: #777281; font-size: 8px; font-weight: 700; letter-spacing: .18em; }
-  .history p { margin: 11px 0 0; padding-left: 10px; border-left: 1px solid rgba(163,146,244,.27); color: #9f9aa8; font-size: 9px; line-height: 1.7; }
   audio { display: none; }
   @keyframes blink { 50% { opacity: .25; transform: translateY(2px); } }
   @media (max-height: 560px) {

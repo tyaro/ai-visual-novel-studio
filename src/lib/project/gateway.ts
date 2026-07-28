@@ -18,7 +18,13 @@ import type {
 } from "../bible/types";
 import { assertProject } from "../domain/schema";
 import { createBlankProject } from "../domain/project";
-import type { Project, RuntimeState, VariableValue } from "../domain/types";
+import type {
+  Project,
+  RuntimeSaveSummary,
+  RuntimeState,
+  VariableValue,
+} from "../domain/types";
+import { RUNTIME_SAVE_SLOTS } from "../runtime/saves";
 import type {
   AutosaveReceipt,
   BuildReceipt,
@@ -31,6 +37,7 @@ import type {
   ProjectOperationError,
   ProjectSession,
   RuntimeLoadRequest,
+  RuntimeSaveListRequest,
   RuntimeSaveReceipt,
   RuntimeSaveRequest,
   SaveProjectRequest,
@@ -86,6 +93,18 @@ export class TauriProjectGateway implements ProjectGateway {
 
   async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
     return assertRuntimeState(await invoke("load_runtime_state", { request }));
+  }
+
+  async listRuntimeSaves(
+    request: RuntimeSaveListRequest,
+  ): Promise<RuntimeSaveSummary[]> {
+    return assertRuntimeSaveSummaries(
+      await invoke("list_runtime_saves", { rootPath: request.rootPath }),
+    );
+  }
+
+  async deleteRuntimeState(request: RuntimeLoadRequest): Promise<void> {
+    await invoke("delete_runtime_state", { request });
   }
 
   async loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]> {
@@ -193,14 +212,51 @@ export class BrowserProjectGateway implements ProjectGateway {
       throw operationError("PROJECT_NOT_FOUND", "保存先のプロジェクトが見つかりません。");
     }
     const state = assertRuntimeState(request.state);
-    this.records.set(runtimeKey(request.rootPath, request.slot), JSON.stringify(state));
-    return { slot: request.slot, savedAt: new Date().toISOString() };
+    const savedAt = new Date().toISOString();
+    this.records.set(
+      runtimeKey(request.rootPath, request.slot),
+      JSON.stringify({ savedAt, state }),
+    );
+    return { slot: request.slot, savedAt };
   }
 
   async loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState> {
     const raw = this.records.get(runtimeKey(request.rootPath, request.slot));
-    if (!raw) throw operationError("SAVE_NOT_FOUND", "クイックセーブがありません。");
-    return assertRuntimeState(JSON.parse(raw));
+    if (!raw) throw operationError("SAVE_NOT_FOUND", "セーブデータがありません。");
+    return assertRuntimeState(parseBrowserRuntimeSave(raw).state);
+  }
+
+  async listRuntimeSaves(
+    request: RuntimeSaveListRequest,
+  ): Promise<RuntimeSaveSummary[]> {
+    if (!this.records.has(mainKey(request.rootPath))) {
+      throw operationError("PROJECT_NOT_FOUND", "保存先のプロジェクトが見つかりません。");
+    }
+    return RUNTIME_SAVE_SLOTS.flatMap((slot): RuntimeSaveSummary[] => {
+      const raw = this.records.get(runtimeKey(request.rootPath, slot));
+      if (!raw) return [];
+      try {
+        const saved = parseBrowserRuntimeSave(raw);
+        const state = assertRuntimeState(saved.state);
+        return [{
+          slot,
+          status: "ready",
+          savedAt: saved.savedAt,
+          currentSceneId: state.currentSceneId,
+          historyCount: state.history.length,
+        }];
+      } catch {
+        return [{
+          slot,
+          status: "invalid",
+          errorMessage: "セーブデータの形式が不正です。",
+        }];
+      }
+    });
+  }
+
+  async deleteRuntimeState(request: RuntimeLoadRequest): Promise<void> {
+    this.records.delete(runtimeKey(request.rootPath, request.slot));
   }
 
   async loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]> {
@@ -298,6 +354,26 @@ function runtimeKey(rootPath: string, slot: string): string {
   return `${rootPath}::runtime::${slot}`;
 }
 
+function parseBrowserRuntimeSave(raw: string): {
+  savedAt: string;
+  state: unknown;
+} {
+  const parsed = JSON.parse(raw) as {
+    savedAt?: unknown;
+    state?: unknown;
+  };
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    typeof parsed.savedAt !== "string" ||
+    !parsed.savedAt.trim() ||
+    !("state" in parsed)
+  ) {
+    throw operationError("INVALID_RUNTIME_SAVE", "Runtime Saveの形式が不正です。");
+  }
+  return { savedAt: parsed.savedAt, state: parsed.state };
+}
+
 function chatHistoryKey(rootPath: string): string {
   return `${rootPath}::chat-history`;
 }
@@ -319,7 +395,7 @@ function operationError(code: string, message: string): ProjectOperationError {
   return { code, message };
 }
 
-function assertRuntimeState(input: unknown): RuntimeState {
+export function assertRuntimeState(input: unknown): RuntimeState {
   if (typeof input !== "object" || input === null) {
     throw operationError("INVALID_RUNTIME_STATE", "Runtime Stateの形式が不正です。");
   }
@@ -343,6 +419,36 @@ function assertRuntimeState(input: unknown): RuntimeState {
     throw operationError("INVALID_RUNTIME_STATE", "Runtime Stateの形式が不正です。");
   }
   return structuredClone(state as RuntimeState);
+}
+
+export function assertRuntimeSaveSummaries(
+  input: unknown,
+): RuntimeSaveSummary[] {
+  if (
+    !Array.isArray(input) ||
+    input.some(
+      (summary) =>
+        typeof summary !== "object" ||
+        summary === null ||
+        typeof summary.slot !== "string" ||
+        !["ready", "invalid"].includes(summary.status) ||
+        (summary.savedAt !== undefined &&
+          typeof summary.savedAt !== "string") ||
+        (summary.currentSceneId !== undefined &&
+          typeof summary.currentSceneId !== "string") ||
+        (summary.historyCount !== undefined &&
+          (!Number.isInteger(summary.historyCount) ||
+            summary.historyCount < 0)) ||
+        (summary.errorMessage !== undefined &&
+          typeof summary.errorMessage !== "string"),
+    )
+  ) {
+    throw operationError(
+      "INVALID_RUNTIME_SAVE_LIST",
+      "Runtime Save一覧の形式が不正です。",
+    );
+  }
+  return structuredClone(input as RuntimeSaveSummary[]);
 }
 
 function isVariableRecord(input: unknown): input is Record<string, VariableValue> {

@@ -1,7 +1,7 @@
 use crate::{
     domain::{is_safe_relative_path, Project, RuntimeState},
     error::{CommandError, CommandResult},
-    storage,
+    storage::{self, RuntimeSaveSummary},
 };
 use base64::{
     engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD},
@@ -48,6 +48,12 @@ pub struct GameProgressRequest {
 pub struct GameProgressLoadRequest {
     pub project_id: String,
     pub slot: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameProgressListRequest {
+    pub project_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +119,41 @@ pub fn load_game_progress(
         CommandError::new("APP_DATA", format!("セーブ先を取得できません: {error}"))
     })?;
     load_game_progress_in(&data_root, &project, request)
+}
+
+pub fn list_game_progress(
+    app: &tauri::AppHandle,
+    request: GameProgressListRequest,
+) -> CommandResult<Vec<RuntimeSaveSummary>> {
+    let project = require_packaged_project()?;
+    if request.project_id != project.id {
+        return Err(CommandError::new(
+            "RUNTIME_PROJECT_MISMATCH",
+            "一覧対象が起動中の作品と一致しません。",
+        ));
+    }
+    let data_root = app.path().app_data_dir().map_err(|error| {
+        CommandError::new("APP_DATA", format!("セーブ先を取得できません: {error}"))
+    })?;
+    list_game_progress_in(&data_root, &project)
+}
+
+pub fn delete_game_progress(
+    app: &tauri::AppHandle,
+    request: GameProgressLoadRequest,
+) -> CommandResult<()> {
+    let project = require_packaged_project()?;
+    if request.project_id != project.id {
+        return Err(CommandError::new(
+            "RUNTIME_PROJECT_MISMATCH",
+            "削除対象が起動中の作品と一致しません。",
+        ));
+    }
+    storage::validate_runtime_slot(&request.slot)?;
+    let data_root = app.path().app_data_dir().map_err(|error| {
+        CommandError::new("APP_DATA", format!("セーブ先を取得できません: {error}"))
+    })?;
+    delete_game_progress_in(&data_root, &project.id, &request.slot)
 }
 
 pub fn configure_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -269,6 +310,12 @@ fn save_game_progress_in(
         )
     })?;
     bytes.push(b'\n');
+    if bytes.len() as u64 > storage::MAX_RUNTIME_SAVE_BYTES {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_TOO_LARGE",
+            "Runtime Saveが64 MiBの上限を超えています。",
+        ));
+    }
     storage::atomic_write_bytes(
         &game_save_path(data_root, &project.id, &request.slot),
         &bytes,
@@ -285,28 +332,68 @@ fn load_game_progress_in(
     request: GameProgressLoadRequest,
 ) -> CommandResult<RuntimeState> {
     let path = game_save_path(data_root, &project.id, &request.slot);
+    let metadata = fs::metadata(&path)
+        .map_err(|error| CommandError::io("Runtime Saveの情報を読み取れません", error))?;
+    if metadata.len() > storage::MAX_RUNTIME_SAVE_BYTES {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_TOO_LARGE",
+            "Runtime Saveが64 MiBの上限を超えています。",
+        ));
+    }
     let bytes =
-        fs::read(path).map_err(|error| CommandError::io("Quick Saveを読み込めません", error))?;
+        fs::read(path).map_err(|error| CommandError::io("Runtime Saveを読み込めません", error))?;
     let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
         CommandError::new(
             "RUNTIME_SAVE_JSON",
-            format!("Quick Saveの形式が不正です: {error}"),
+            format!("Runtime Saveの形式が不正です: {error}"),
         )
     })?;
     if envelope.version != RUNTIME_SAVE_VERSION {
         return Err(CommandError::new(
             "RUNTIME_SAVE_VERSION",
-            "このQuick Saveのバージョンには対応していません。",
+            "このRuntime Saveのバージョンには対応していません。",
         ));
     }
     if envelope.project_id != project.id {
         return Err(CommandError::new(
             "RUNTIME_PROJECT_MISMATCH",
-            "Quick Saveは別の作品のデータです。",
+            "Runtime Saveは別の作品のデータです。",
         ));
     }
     storage::validate_runtime_state(project, &envelope.state)?;
     Ok(envelope.state)
+}
+
+fn list_game_progress_in(
+    data_root: &Path,
+    project: &Project,
+) -> CommandResult<Vec<RuntimeSaveSummary>> {
+    let mut summaries = Vec::new();
+    for slot in storage::RUNTIME_SAVE_SLOTS {
+        let path = game_save_path(data_root, &project.id, slot);
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                summaries.push(storage::summarize_runtime_save(&path, project, slot));
+            }
+            Ok(_) => summaries.push(RuntimeSaveSummary {
+                slot: slot.to_string(),
+                status: storage::RuntimeSaveStatus::Invalid,
+                saved_at: None,
+                current_scene_id: None,
+                history_count: None,
+                error_message: Some("セーブ先が通常ファイルではありません。".to_string()),
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(CommandError::io("Runtime Save一覧を読み取れません", error));
+            }
+        }
+    }
+    Ok(summaries)
+}
+
+fn delete_game_progress_in(data_root: &Path, project_id: &str, slot: &str) -> CommandResult<()> {
+    storage::remove_file_if_exists(&game_save_path(data_root, project_id, slot))
 }
 
 fn game_save_path(data_root: &Path, project_id: &str, slot: &str) -> PathBuf {
@@ -393,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_game_progress_outside_the_package() {
+    fn saves_lists_loads_and_deletes_game_progress_outside_the_package() {
         let (directory, _executable, project) = packaged_game();
         let state = RuntimeState {
             current_scene_id: String::new(),
@@ -425,6 +512,17 @@ mod tests {
             },
         )
         .unwrap();
+        save_game_progress_in(
+            &data_root,
+            &project,
+            GameProgressRequest {
+                project_id: project.id.clone(),
+                slot: "save-1".to_string(),
+                state: state.clone(),
+            },
+        )
+        .unwrap();
+        let summaries = list_game_progress_in(&data_root, &project).unwrap();
         let loaded = load_game_progress_in(
             &data_root,
             &project,
@@ -434,6 +532,18 @@ mod tests {
             },
         )
         .unwrap();
+
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|summary| summary.slot.as_str())
+                .collect::<Vec<_>>(),
+            vec!["quick", "save-1"]
+        );
+        assert_eq!(summaries[0].history_count, Some(0));
         assert_eq!(loaded, state);
+        delete_game_progress_in(&data_root, &project.id, "quick").unwrap();
+        assert!(!game_save_path(&data_root, &project.id, "quick").exists());
+        assert!(game_save_path(&data_root, &project.id, "save-1").is_file());
     }
 }

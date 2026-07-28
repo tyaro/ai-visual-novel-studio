@@ -172,3 +172,12 @@ export interface RuntimeHistoryEntry {
   characterId?: CharacterId;
   text: string;
 }
+
+export interface RuntimeSaveSummary {
+  slot: string;
+  status: "ready" | "invalid";
+  savedAt?: string;
+  currentSceneId?: SceneId;
+  historyCount?: number;
+  errorMessage?: string;
+}

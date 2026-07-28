@@ -1,4 +1,8 @@
-import type { Project, RuntimeState } from "../domain/types";
+import type {
+  Project,
+  RuntimeSaveSummary,
+  RuntimeState,
+} from "../domain/types";
 
 export interface LaunchContext {
   mode: "editor" | "game";
@@ -16,6 +20,10 @@ export interface GameProgressLoadRequest {
   slot: string;
 }
 
+export interface GameProgressListRequest {
+  projectId: string;
+}
+
 export interface GameProgressReceipt {
   slot: string;
   savedAt: string;
@@ -25,4 +33,6 @@ export interface GameRuntimeGateway {
   loadAsset(relativePath: string): Promise<string>;
   saveProgress(request: GameProgressRequest): Promise<GameProgressReceipt>;
   loadProgress(request: GameProgressLoadRequest): Promise<RuntimeState>;
+  listProgress(request: GameProgressListRequest): Promise<RuntimeSaveSummary[]>;
+  deleteProgress(request: GameProgressLoadRequest): Promise<void>;
 }

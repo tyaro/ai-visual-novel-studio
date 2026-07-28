@@ -1,6 +1,11 @@
 <script lang="ts">
-  import type { Project, RuntimeState } from "../domain/types";
+  import type {
+    Project,
+    RuntimeSaveSummary,
+    RuntimeState,
+  } from "../domain/types";
   import type { ProjectGateway } from "../project/types";
+  import RuntimeLibrary from "./RuntimeLibrary.svelte";
   import {
     advanceRuntime,
     chooseRuntimeChoice,
@@ -26,11 +31,22 @@
   let runtimeRevision = "";
   let runtimeMessage = "開始ボタンで最初から試遊できます。";
   let saveBusy = false;
+  let saveSummaries: RuntimeSaveSummary[] = [];
+  let runtimeLibraryTab: "save" | "load" | "backlog" | null = null;
+  let runtimeSaveContext = "";
   let handledScenePreviewRequestId = 0;
   let runtimeOrigin:
     | { type: "project" }
     | { type: "scene"; sceneId: string } = { type: "project" };
 
+  $: {
+    const nextSaveContext = `${project.id}:${project.updatedAt}:${rootPath ?? ""}`;
+    if (nextSaveContext !== runtimeSaveContext) {
+      runtimeSaveContext = nextSaveContext;
+      saveSummaries = [];
+      runtimeLibraryTab = null;
+    }
+  }
   $: if (runtimeState && runtimeRevision !== project.updatedAt) {
     runtimeState = null;
     runtimeRevision = project.updatedAt;
@@ -120,8 +136,12 @@
   }
 
   async function quickSave(): Promise<void> {
+    await saveRuntimeSlot("quick");
+  }
+
+  async function saveRuntimeSlot(slot: string): Promise<void> {
     if (runtimeOrigin.type === "scene") {
-      onnotify("SceneプレビューはQuick Saveへ保存できません。", "error");
+      onnotify("SceneプレビューはRuntime Saveへ保存できません。", "error");
       return;
     }
     if (!runtimeState) {
@@ -136,11 +156,12 @@
     try {
       const receipt = await gateway.saveRuntimeState({
         rootPath,
-        slot: "quick",
+        slot,
         state: structuredClone(runtimeState),
       });
-      runtimeMessage = `${formatTime(receipt.savedAt)} にクイックセーブしました。`;
-      onnotify("Runtimeをクイックセーブしました。", "success");
+      runtimeMessage = `${formatTime(receipt.savedAt)} に${saveSlotLabel(slot)}へ保存しました。`;
+      onnotify(`Runtimeを${saveSlotLabel(slot)}へ保存しました。`, "success");
+      await refreshRuntimeSaves();
     } catch (error) {
       const message = errorMessage(error);
       runtimeMessage = message;
@@ -151,20 +172,66 @@
   }
 
   async function quickLoad(): Promise<void> {
+    await loadRuntimeSlot("quick");
+  }
+
+  async function loadRuntimeSlot(slot: string): Promise<void> {
     if (!rootPath) {
       onnotify("Runtimeをロードするには、先にProjectを新規作成または開いてください。", "error");
       return;
     }
     saveBusy = true;
     try {
-      const loaded = await gateway.loadRuntimeState({ rootPath, slot: "quick" });
+      const loaded = await gateway.loadRuntimeState({ rootPath, slot });
       const resumed = resumeRuntimeState(project, loaded);
       if (!resumed.ok) throw resumed.error;
       runtimeState = resumed.value;
       runtimeRevision = project.updatedAt;
       runtimeOrigin = { type: "project" };
-      runtimeMessage = "クイックセーブから再開しました。";
-      onnotify("クイックセーブをロードしました。", "success");
+      runtimeMessage = `${saveSlotLabel(slot)}から再開しました。`;
+      onnotify(`${saveSlotLabel(slot)}をロードしました。`, "success");
+      runtimeLibraryTab = null;
+    } catch (error) {
+      const message = errorMessage(error);
+      runtimeMessage = message;
+      onnotify(message, "error");
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  async function openRuntimeLibrary(
+    tab: "save" | "load" | "backlog",
+  ): Promise<void> {
+    runtimeLibraryTab = tab;
+    if (rootPath) await refreshRuntimeSaves();
+  }
+
+  async function refreshRuntimeSaves(): Promise<void> {
+    if (!rootPath) {
+      saveSummaries = [];
+      return;
+    }
+    saveBusy = true;
+    try {
+      saveSummaries = await gateway.listRuntimeSaves({ rootPath });
+    } catch (error) {
+      const message = errorMessage(error);
+      runtimeMessage = message;
+      onnotify(message, "error");
+    } finally {
+      saveBusy = false;
+    }
+  }
+
+  async function deleteRuntimeSlot(slot: string): Promise<void> {
+    if (!rootPath) return;
+    saveBusy = true;
+    try {
+      await gateway.deleteRuntimeState({ rootPath, slot });
+      runtimeMessage = `${saveSlotLabel(slot)}を削除しました。`;
+      onnotify(`${saveSlotLabel(slot)}を削除しました。`, "success");
+      await refreshRuntimeSaves();
     } catch (error) {
       const message = errorMessage(error);
       runtimeMessage = message;
@@ -198,6 +265,12 @@
 
   function variableLabel(id: string): string {
     return project.variables.find((variable) => variable.id === id)?.name ?? id;
+  }
+
+  function saveSlotLabel(slot: string): string {
+    return slot === "quick"
+      ? "Quick Save"
+      : `Save ${slot.split("-")[1] ?? slot}`;
   }
 </script>
 
@@ -272,6 +345,8 @@
       <div class="control-spacer"></div>
       <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene"}>Save</button>
       <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene"}>Load</button>
+      <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={!rootPath || saveBusy}>Slots</button>
+      <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>Backlog</button>
       <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
     </div>
   </div>
@@ -295,6 +370,21 @@
     </div>
   </div>
 </section>
+
+{#if runtimeLibraryTab}
+  <RuntimeLibrary
+    {project}
+    state={runtimeState}
+    summaries={saveSummaries}
+    initialTab={runtimeLibraryTab}
+    busy={saveBusy}
+    canSave={runtimeOrigin.type === "project"}
+    onclose={() => (runtimeLibraryTab = null)}
+    onsave={saveRuntimeSlot}
+    onload={loadRuntimeSlot}
+    ondelete={deleteRuntimeSlot}
+  />
+{/if}
 
 <style>
   .preview-panel { min-width: 0; background: #111219; padding-bottom: 18px; }

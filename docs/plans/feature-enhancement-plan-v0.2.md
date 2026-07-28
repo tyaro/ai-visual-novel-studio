@@ -61,10 +61,12 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - AND / OR複合条件、条件分岐Node、Runtime・Inspector対応
 - Runtime終端規則を共有するシーン分岐マップ、Ending代表経路、循環・探索上限検出
 - errorを停止しwarningを明示確認するBuild前検査ゲート
+- Quick Saveと手動8スロットの一覧・保存・ロード・削除
+- Scene名・話者名を含むRuntime全文Backlog
 
 ### 残っている主要課題
 
-- 複数セーブ、Auto、Skip、全文Backlog、音量、全画面
+- Auto、Skip、音量、全画面とOSプレイヤー設定
 - SE、画面切替、複数立ち絵などの演出
 - 長編向けAIコンテキストとNode単位差分
 
@@ -114,8 +116,13 @@ M12A-2（完了）:
 
 ### M12B: Runtime操作性
 
+M12B-1（完了）:
+
 - セーブスロット一覧と複数セーブ
 - 全文Backlog
+
+M12B-2:
+
 - Auto、既読Skip、未読Skip方針
 - BGM、Voice、SE音量
 - 全画面切替
@@ -171,9 +178,10 @@ OSプレイヤー設定
 6. M11C-2 選択シーンプレビューとProject基本設定（完了）
 7. M12A-1 複合条件と条件分岐Node（完了）
 8. M12A-2 分岐マップ・Ending経路・Build検査ゲート（完了）
-9. M12B Runtime操作性
-10. M13A 演出
-11. M13B AI拡張
+9. M12B-1 複数セーブと全文Backlog（完了）
+10. M12B-2 Auto・Skip・音量・全画面・プレイヤー設定
+11. M13A 演出
+12. M13B AI拡張
 
 各項目は設計、ドメイン、保存、UI、テスト、実画面確認を一つの完了単位とする。
 
@@ -189,4 +197,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM12B「Runtime操作性」を実装する。まず複数セーブと全文Backlogの保存・表示契約を設計し、その後にAuto、Skip、音量、全画面とOSアプリデータ領域へのプレイヤー設定保存へ進む。
+次はM12B-2「Auto・Skip・音量・全画面・プレイヤー設定」を実装する。Projectへ保存しない個人設定をOSアプリデータ領域へ作品横断で保存する契約を先に定義する。

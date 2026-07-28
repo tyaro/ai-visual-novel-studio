@@ -92,7 +92,7 @@
 - [x] AND / OR複合条件と条件分岐Node
 - [x] シーン分岐マップ
 - [x] 全Ending経路検査とBuild前検査ゲート
-- [ ] 複数セーブと全文Backlog
+- [x] 複数セーブと全文Backlog
 - [ ] Auto、Skip、音量、全画面
 - [ ] OSアプリデータ領域へのプレイヤー設定保存
 

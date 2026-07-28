@@ -9,12 +9,15 @@ use ai::{AiProposal, GenerateAiProposalRequest};
 use builder::{BuildReceipt, BuildWindowsGameRequest};
 use domain::Project;
 use error::{CommandError, CommandResult};
-use runtime::{GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest, LaunchContext};
+use runtime::{
+    GameProgressListRequest, GameProgressLoadRequest, GameProgressReceipt, GameProgressRequest,
+    LaunchContext,
+};
 use storage::{
     AutosaveReceipt, ChatHistoryRequest, ChatMessage, CreateProjectRequest, ImportAssetRequest,
     ImportedAsset, ProjectSession, RuntimeLoadRequest, RuntimeSaveReceipt, RuntimeSaveRequest,
-    SaveChatHistoryRequest, SaveProjectRequest, SaveStoryBibleRequest, StoryBibleRequest,
-    StudioStoryBible,
+    RuntimeSaveSummary, SaveChatHistoryRequest, SaveProjectRequest, SaveStoryBibleRequest,
+    StoryBibleRequest, StudioStoryBible,
 };
 
 async fn run_blocking<T, F>(operation: F) -> CommandResult<T>
@@ -83,6 +86,16 @@ async fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<domain
 }
 
 #[tauri::command]
+async fn list_runtime_saves(root_path: String) -> CommandResult<Vec<RuntimeSaveSummary>> {
+    run_blocking(move || storage::list_runtime_saves(root_path)).await
+}
+
+#[tauri::command]
+async fn delete_runtime_state(request: RuntimeLoadRequest) -> CommandResult<()> {
+    run_blocking(move || storage::delete_runtime_state(request)).await
+}
+
+#[tauri::command]
 async fn load_chat_history(request: ChatHistoryRequest) -> CommandResult<Vec<ChatMessage>> {
     run_blocking(move || storage::load_chat_history(request)).await
 }
@@ -139,6 +152,22 @@ async fn load_game_progress(
 }
 
 #[tauri::command]
+async fn list_game_progress(
+    app: tauri::AppHandle,
+    request: GameProgressListRequest,
+) -> CommandResult<Vec<RuntimeSaveSummary>> {
+    run_blocking(move || runtime::list_game_progress(&app, request)).await
+}
+
+#[tauri::command]
+async fn delete_game_progress(
+    app: tauri::AppHandle,
+    request: GameProgressLoadRequest,
+) -> CommandResult<()> {
+    run_blocking(move || runtime::delete_game_progress(&app, request)).await
+}
+
+#[tauri::command]
 async fn generate_ai_proposal(request: GenerateAiProposalRequest) -> CommandResult<AiProposal> {
     ai::generate_ai_proposal(request).await
 }
@@ -177,6 +206,8 @@ pub fn run() {
             load_asset_thumbnail,
             save_runtime_state,
             load_runtime_state,
+            list_runtime_saves,
+            delete_runtime_state,
             load_chat_history,
             save_chat_history,
             clear_chat_history,
@@ -187,6 +218,8 @@ pub fn run() {
             load_game_asset,
             save_game_progress,
             load_game_progress,
+            list_game_progress,
+            delete_game_progress,
             generate_ai_proposal,
             set_ai_credential,
             has_ai_credential,

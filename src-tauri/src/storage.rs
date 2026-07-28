@@ -37,6 +37,10 @@ const MAX_STORY_BIBLE_TAGS: usize = 20;
 const MAX_STORY_BIBLE_TAG_CHARS: usize = 40;
 const MAX_STORY_BIBLE_BYTES: u64 = 4 * 1024 * 1024;
 const RUNTIME_SAVE_VERSION: u32 = 1;
+pub(crate) const MAX_RUNTIME_SAVE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const RUNTIME_SAVE_SLOTS: [&str; 9] = [
+    "quick", "save-1", "save-2", "save-3", "save-4", "save-5", "save-6", "save-7", "save-8",
+];
 const MAX_IMAGE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 250 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -115,6 +119,28 @@ pub struct RuntimeLoadRequest {
 pub struct RuntimeSaveReceipt {
     pub slot: String,
     pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuntimeSaveStatus {
+    Ready,
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSaveSummary {
+    pub slot: String,
+    pub status: RuntimeSaveStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_scene_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -531,6 +557,12 @@ pub fn save_runtime_state(request: RuntimeSaveRequest) -> CommandResult<RuntimeS
         )
     })?;
     bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_RUNTIME_SAVE_BYTES {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_TOO_LARGE",
+            "Runtime Saveが64 MiBの上限を超えています。",
+        ));
+    }
     atomic_write_bytes(&runtime_save_path(&root, &request.slot), &bytes)?;
     Ok(RuntimeSaveReceipt {
         slot: request.slot,
@@ -543,6 +575,14 @@ pub fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<RuntimeS
     let root = project_root_from_input(Path::new(&request.root_path))?;
     let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
     let path = runtime_save_path(&root, &request.slot);
+    let metadata = fs::metadata(&path)
+        .map_err(|error| CommandError::io("Runtime Saveの情報を読み取れません", error))?;
+    if metadata.len() > MAX_RUNTIME_SAVE_BYTES {
+        return Err(CommandError::new(
+            "RUNTIME_SAVE_TOO_LARGE",
+            "Runtime Saveが64 MiBの上限を超えています。",
+        ));
+    }
     let bytes =
         fs::read(&path).map_err(|error| CommandError::io("Runtime Saveを読み込めません", error))?;
     let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|error| {
@@ -565,6 +605,100 @@ pub fn load_runtime_state(request: RuntimeLoadRequest) -> CommandResult<RuntimeS
     }
     validate_runtime_state(&project, &envelope.state)?;
     Ok(envelope.state)
+}
+
+pub fn list_runtime_saves(root_path: String) -> CommandResult<Vec<RuntimeSaveSummary>> {
+    let root = project_root_from_input(Path::new(&root_path))?;
+    let project = read_project_file(&root.join(PROJECT_FILE_NAME))?;
+    let mut summaries = Vec::new();
+    for slot in RUNTIME_SAVE_SLOTS {
+        let path = runtime_save_path(&root, slot);
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                summaries.push(summarize_runtime_save(&path, &project, slot));
+            }
+            Ok(_) => summaries.push(RuntimeSaveSummary {
+                slot: slot.to_string(),
+                status: RuntimeSaveStatus::Invalid,
+                saved_at: None,
+                current_scene_id: None,
+                history_count: None,
+                error_message: Some("セーブ先が通常ファイルではありません。".to_string()),
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(CommandError::io("Runtime Save一覧を読み取れません", error));
+            }
+        }
+    }
+    Ok(summaries)
+}
+
+pub fn delete_runtime_state(request: RuntimeLoadRequest) -> CommandResult<()> {
+    validate_runtime_slot(&request.slot)?;
+    let root = project_root_from_input(Path::new(&request.root_path))?;
+    remove_file_if_exists(&runtime_save_path(&root, &request.slot))
+}
+
+pub(crate) fn summarize_runtime_save(
+    path: &Path,
+    project: &Project,
+    slot: &str,
+) -> RuntimeSaveSummary {
+    let ready = (|| -> CommandResult<RuntimeSaveSummary> {
+        let metadata = fs::metadata(path).map_err(|_| {
+            CommandError::new("RUNTIME_SAVE_READ", "セーブデータを読み込めません。")
+        })?;
+        if metadata.len() > MAX_RUNTIME_SAVE_BYTES {
+            return Err(CommandError::new(
+                "RUNTIME_SAVE_TOO_LARGE",
+                "セーブデータが64 MiBの上限を超えています。",
+            ));
+        }
+        let bytes = fs::read(path).map_err(|_| {
+            CommandError::new("RUNTIME_SAVE_READ", "セーブデータを読み込めません。")
+        })?;
+        let envelope: RuntimeSaveEnvelope = serde_json::from_slice(&bytes).map_err(|_| {
+            CommandError::new("RUNTIME_SAVE_JSON", "セーブデータの形式が不正です。")
+        })?;
+        if envelope.version != RUNTIME_SAVE_VERSION {
+            return Err(CommandError::new(
+                "RUNTIME_SAVE_VERSION",
+                "未対応のセーブデータです。",
+            ));
+        }
+        if envelope.project_id != project.id {
+            return Err(CommandError::new(
+                "RUNTIME_PROJECT_MISMATCH",
+                "別の作品のセーブデータです。",
+            ));
+        }
+        DateTime::parse_from_rfc3339(&envelope.saved_at)
+            .map_err(|_| CommandError::new("RUNTIME_SAVE_DATE", "セーブ日時の形式が不正です。"))?;
+        validate_runtime_state(project, &envelope.state).map_err(|_| {
+            CommandError::new(
+                "RUNTIME_SAVE_STATE",
+                "現在の作品と互換性がないセーブデータです。",
+            )
+        })?;
+        Ok(RuntimeSaveSummary {
+            slot: slot.to_string(),
+            status: RuntimeSaveStatus::Ready,
+            saved_at: Some(envelope.saved_at),
+            current_scene_id: Some(envelope.state.current_scene_id),
+            history_count: Some(envelope.state.history.len()),
+            error_message: None,
+        })
+    })();
+
+    ready.unwrap_or_else(|error| RuntimeSaveSummary {
+        slot: slot.to_string(),
+        status: RuntimeSaveStatus::Invalid,
+        saved_at: None,
+        current_scene_id: None,
+        history_count: None,
+        error_message: Some(error.message),
+    })
 }
 
 pub fn load_chat_history(request: ChatHistoryRequest) -> CommandResult<Vec<ChatMessage>> {
@@ -1380,7 +1514,7 @@ fn project_directory_name(title: &str) -> String {
     }
 }
 
-fn remove_file_if_exists(path: &Path) -> CommandResult<()> {
+pub(crate) fn remove_file_if_exists(path: &Path) -> CommandResult<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -1570,7 +1704,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_runtime_state() {
+    fn saves_lists_loads_and_deletes_runtime_state() {
         let parent = tempdir().unwrap();
         let created = create_project(CreateProjectRequest {
             parent_path: path_string(parent.path()),
@@ -1612,11 +1746,49 @@ mod tests {
             slot: "quick".to_string(),
         })
         .unwrap();
+        save_runtime_state(RuntimeSaveRequest {
+            root_path: created.root_path.clone(),
+            slot: "save-1".to_string(),
+            state: state.clone(),
+        })
+        .unwrap();
+        fs::write(
+            Path::new(&created.root_path).join(".runtime/saves/save-2.json"),
+            b"invalid",
+        )
+        .unwrap();
+        let summaries = list_runtime_saves(created.root_path.clone()).unwrap();
 
         assert_eq!(receipt.slot, "quick");
         assert_eq!(loaded, state);
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|summary| summary.slot.as_str())
+                .collect::<Vec<_>>(),
+            vec!["quick", "save-1", "save-2"]
+        );
+        assert_eq!(summaries[0].status, RuntimeSaveStatus::Ready);
+        assert_eq!(
+            summaries[0].current_scene_id.as_deref(),
+            Some("scene-start")
+        );
+        assert_eq!(summaries[0].history_count, Some(0));
+        assert_eq!(summaries[2].status, RuntimeSaveStatus::Invalid);
+        assert!(summaries[2].error_message.is_some());
         assert!(Path::new(&created.root_path)
             .join(".runtime/saves/quick.json")
+            .is_file());
+        delete_runtime_state(RuntimeLoadRequest {
+            root_path: created.root_path.clone(),
+            slot: "quick".to_string(),
+        })
+        .unwrap();
+        assert!(!Path::new(&created.root_path)
+            .join(".runtime/saves/quick.json")
+            .exists());
+        assert!(Path::new(&created.root_path)
+            .join(".runtime/saves/save-1.json")
             .is_file());
     }
 

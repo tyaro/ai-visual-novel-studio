@@ -4,7 +4,13 @@ import type {
   StoryBibleRequest,
   StudioStoryBible,
 } from "../bible/types";
-import type { Asset, AssetType, Project, RuntimeState } from "../domain/types";
+import type {
+  Asset,
+  AssetType,
+  Project,
+  RuntimeSaveSummary,
+  RuntimeState,
+} from "../domain/types";
 
 export interface RecoveryInfo {
   savedAt: string;
@@ -54,6 +60,10 @@ export interface RuntimeLoadRequest {
   slot: string;
 }
 
+export interface RuntimeSaveListRequest {
+  rootPath: string;
+}
+
 export interface RuntimeSaveReceipt {
   slot: string;
   savedAt: string;
@@ -93,6 +103,8 @@ export interface ProjectGateway {
   loadAssetThumbnail(rootPath: string, relativePath: string): Promise<string | null>;
   saveRuntimeState(request: RuntimeSaveRequest): Promise<RuntimeSaveReceipt>;
   loadRuntimeState(request: RuntimeLoadRequest): Promise<RuntimeState>;
+  listRuntimeSaves(request: RuntimeSaveListRequest): Promise<RuntimeSaveSummary[]>;
+  deleteRuntimeState(request: RuntimeLoadRequest): Promise<void>;
   loadChatHistory(request: ChatHistoryRequest): Promise<ChatMessage[]>;
   saveChatHistory(request: SaveChatHistoryRequest): Promise<void>;
   clearChatHistory(request: ChatHistoryRequest): Promise<void>;

@@ -25,7 +25,7 @@ describe("BrowserProjectGateway", () => {
     expect((await gateway.openProject("browser://last")).recovery).toBeUndefined();
   });
 
-  it("saves and loads runtime state per project", async () => {
+  it("lists, loads, and deletes multiple runtime saves per project", async () => {
     const gateway = new BrowserProjectGateway();
     const created = await gateway.createProject({
       parentPath: "browser://projects",
@@ -51,9 +51,43 @@ describe("BrowserProjectGateway", () => {
     });
 
     expect(receipt.slot).toBe("quick");
+    await gateway.saveRuntimeState({
+      rootPath: created.rootPath,
+      slot: "save-1",
+      state: { ...state, nodeIndex: 1 },
+    });
+
+    const summaries = await gateway.listRuntimeSaves({
+      rootPath: created.rootPath,
+    });
+    expect(summaries.map((summary) => summary.slot)).toEqual([
+      "quick",
+      "save-1",
+    ]);
+    expect(summaries[0]).toMatchObject({
+      status: "ready",
+      currentSceneId: "scene-start",
+      historyCount: 1,
+    });
     expect(await gateway.loadRuntimeState({ rootPath: created.rootPath, slot: "quick" })).toEqual(
       state,
     );
+    await gateway.deleteRuntimeState({
+      rootPath: created.rootPath,
+      slot: "quick",
+    });
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "quick",
+      }),
+    ).rejects.toMatchObject({ code: "SAVE_NOT_FOUND" });
+    expect(
+      await gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "save-1",
+      }),
+    ).toMatchObject({ nodeIndex: 1 });
   });
 
   it("saves, loads, and clears chat history per project", async () => {
