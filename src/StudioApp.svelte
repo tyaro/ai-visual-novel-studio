@@ -4,6 +4,7 @@
   import AiFallbackCard from "./lib/components/AiFallbackCard.svelte";
   import AiProposalCard from "./lib/components/AiProposalCard.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
+  import BranchExplorer from "./lib/components/BranchExplorer.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
   import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
@@ -58,6 +59,11 @@
     type DuplicateSceneCommand,
     type ProjectCommand,
   } from "./lib/domain/commands";
+  import {
+    assessBuildReadiness,
+    canStartBuild,
+    type BuildReadiness,
+  } from "./lib/domain/build-readiness";
   import { inspectProject } from "./lib/domain/inspector";
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
@@ -128,6 +134,10 @@
   let buildBusy = false;
   let buildError = "";
   let buildResult: BuildReceipt | null = null;
+  let buildWarningAcknowledgement = "";
+  let buildReadiness: BuildReadiness = assessBuildReadiness(project);
+  let buildWarningSignature = "";
+  let buildWarningsAcknowledged = false;
 
   let draft = "";
   let aiConfig = loadAiConfig();
@@ -152,6 +162,7 @@
     | "bible"
     | "characters"
     | "story"
+    | "branches"
     | "variables"
     | "settings" = "chat";
   let editorFocus: ProjectSearchTarget | null = null;
@@ -199,6 +210,14 @@
     gateway.native,
   );
   $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
+  $: buildReadiness = assessBuildReadiness(project);
+  $: buildWarningSignature = makeBuildWarningSignature(
+    project,
+    buildReadiness,
+  );
+  $: buildWarningsAcknowledged =
+    buildReadiness.warnings.length > 0 &&
+    buildWarningAcknowledgement === buildWarningSignature;
   $: undoHistoryEntry = editHistory.undo[editHistory.undo.length - 1] ?? null;
   $: redoHistoryEntry = editHistory.redo[editHistory.redo.length - 1] ?? null;
   $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
@@ -342,6 +361,8 @@
     }
     buildError = "";
     buildResult = null;
+    buildWarningAcknowledgement = "";
+    inspectionRevision += 1;
     showBuild = true;
   }
 
@@ -356,6 +377,19 @@
 
   async function buildWindowsGame(): Promise<void> {
     if (!session || !buildOutputParent || buildBusy) return;
+    const readiness = assessBuildReadiness(project);
+    const warningsAcknowledged =
+      readiness.warnings.length > 0 &&
+      buildWarningAcknowledgement ===
+        makeBuildWarningSignature(project, readiness);
+    if (!canStartBuild(readiness, warningsAcknowledged)) {
+      buildError =
+        readiness.errors.length > 0
+          ? `${readiness.errors.length}件のエラーを解消してからBuildしてください。`
+          : "注意事項を確認してからBuildしてください。";
+      inspectionRevision += 1;
+      return;
+    }
     buildBusy = true;
     buildError = "";
     buildResult = null;
@@ -786,6 +820,28 @@
   function refreshInspector(): void {
     inspectionRevision += 1;
     notify("現在のProjectを再検査しました。", "success");
+  }
+
+  function acknowledgeBuildWarnings(acknowledged: boolean): void {
+    buildWarningAcknowledgement = acknowledged
+      ? buildWarningSignature
+      : "";
+  }
+
+  function openInspectorFromBuild(): void {
+    showBuild = false;
+    editorMode = "chat";
+    editorFocus = null;
+    inspectionRevision += 1;
+    inspectorVisible = true;
+  }
+
+  function openBranchScene(sceneId: string): void {
+    editorFocus = {
+      mode: "story",
+      sceneId,
+    };
+    editorMode = "story";
   }
 
   function handleDraftGuardChange(guard: EditorDraftGuard | null): void {
@@ -1471,6 +1527,16 @@
     return inspectProject(currentProject);
   }
 
+  function makeBuildWarningSignature(
+    currentProject: Project,
+    readiness: BuildReadiness,
+  ): string {
+    return [
+      currentProject.updatedAt,
+      ...readiness.warnings.map((finding) => finding.id),
+    ].join("|");
+  }
+
   function iconForAsset(type: AssetType): string {
     return { background: "景", character: "人", bgm: "音", voice: "声" }[type];
   }
@@ -1614,6 +1680,7 @@
         <button class:active={editorMode === "bible"} type="button" onclick={() => changeEditorMode("bible")}><span>▤</span>設定資料</button>
         <button class:active={editorMode === "characters"} type="button" onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
         <button class:active={editorMode === "story"} type="button" onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
+        <button class:active={editorMode === "branches"} type="button" onclick={() => changeEditorMode("branches")}><span>⑂</span>分岐</button>
         <button class:active={editorMode === "variables"} type="button" onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
         <button class:active={editorMode === "settings"} type="button" onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
       </nav>
@@ -1813,6 +1880,8 @@
               onrequesttransition={requestDraftTransition}
             />
           {/key}
+        {:else if editorMode === "branches"}
+          <BranchExplorer {project} onopenscene={openBranchScene} />
         {:else if editorMode === "variables"}
           {#key editorRevision}
             <VariableEditor
@@ -1959,9 +2028,13 @@
   busy={buildBusy}
   error={buildError}
   result={buildResult}
+  readiness={buildReadiness}
+  warningsAcknowledged={buildWarningsAcknowledged}
   onclose={() => (showBuild = false)}
   onchoose={chooseBuildOutput}
   onbuild={buildWindowsGame}
+  onwarningschange={acknowledgeBuildWarnings}
+  oninspect={openInspectorFromBuild}
 />
 
 <DraftGuardModal

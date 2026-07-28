@@ -3,64 +3,108 @@ import type { Scene, StoryNode } from "./types";
 export type SceneTransitionKind = "choice" | "jump" | "branch-true" | "branch-false";
 
 export interface SceneTransition {
+  sourceSceneId: string;
   nodeId: string;
   targetSceneId: string;
   kind: SceneTransitionKind;
+  label: string;
+}
+
+export interface SceneEnding {
+  sceneId: string;
+  nodeId?: string;
+  endingName?: string;
+  implicit: boolean;
 }
 
 export function executableSceneNodes(scene: Scene): StoryNode[] {
-  const transferIndex = scene.nodes.findIndex(isTerminalTransferNode);
-  return transferIndex < 0
+  const terminalIndex = scene.nodes.findIndex(isSceneTerminalNode);
+  return terminalIndex < 0
     ? scene.nodes
-    : scene.nodes.slice(0, transferIndex + 1);
+    : scene.nodes.slice(0, terminalIndex + 1);
 }
 
-export function firstTerminalTransfer(
+export function firstSceneTerminal(
   scene: Scene,
-): Extract<StoryNode, { type: "jump" | "branch" }> | undefined {
-  return scene.nodes.find(isTerminalTransferNode);
+): Extract<
+  StoryNode,
+  { type: "choice" | "jump" | "branch" | "end" }
+> | undefined {
+  return scene.nodes.find(isSceneTerminalNode);
 }
 
 export function sceneTransitions(scene: Scene): SceneTransition[] {
-  return executableSceneNodes(scene).flatMap(
-    (node): SceneTransition[] => {
-      if (node.type === "choice") {
-        return node.choices.map((choice) => ({
-          nodeId: node.id,
-          targetSceneId: choice.targetSceneId,
-          kind: "choice" as const,
-        }));
-      }
-      if (node.type === "jump") {
-        return [
-          {
-            nodeId: node.id,
-            targetSceneId: node.targetSceneId,
-            kind: "jump" as const,
-          },
-        ];
-      }
-      if (node.type === "branch") {
-        return [
-          {
-            nodeId: node.id,
-            targetSceneId: node.trueSceneId,
-            kind: "branch-true" as const,
-          },
-          {
-            nodeId: node.id,
-            targetSceneId: node.falseSceneId,
-            kind: "branch-false" as const,
-          },
-        ];
-      }
-      return [];
-    },
-  );
+  const terminal = firstSceneTerminal(scene);
+  if (terminal?.type === "choice") {
+    return terminal.choices.map((choice) => ({
+      sourceSceneId: scene.id,
+      nodeId: terminal.id,
+      targetSceneId: choice.targetSceneId,
+      kind: "choice",
+      label: choice.label,
+    }));
+  }
+  if (terminal?.type === "jump") {
+    return [
+      {
+        sourceSceneId: scene.id,
+        nodeId: terminal.id,
+        targetSceneId: terminal.targetSceneId,
+        kind: "jump",
+        label: "移動",
+      },
+    ];
+  }
+  if (terminal?.type === "branch") {
+    return [
+      {
+        sourceSceneId: scene.id,
+        nodeId: terminal.id,
+        targetSceneId: terminal.trueSceneId,
+        kind: "branch-true",
+        label: "成立",
+      },
+      {
+        sourceSceneId: scene.id,
+        nodeId: terminal.id,
+        targetSceneId: terminal.falseSceneId,
+        kind: "branch-false",
+        label: "不成立",
+      },
+    ];
+  }
+  return [];
 }
 
-function isTerminalTransferNode(
+export function sceneEnding(scene: Scene): SceneEnding | null {
+  const terminal = firstSceneTerminal(scene);
+  if (terminal?.type === "end") {
+    return {
+      sceneId: scene.id,
+      nodeId: terminal.id,
+      endingName: terminal.endingName,
+      implicit: false,
+    };
+  }
+  if (!terminal) {
+    return {
+      sceneId: scene.id,
+      implicit: true,
+    };
+  }
+  return null;
+}
+
+function isSceneTerminalNode(
   node: StoryNode,
-): node is Extract<StoryNode, { type: "jump" | "branch" }> {
-  return node.type === "jump" || node.type === "branch";
+): node is Extract<
+  StoryNode,
+  { type: "choice" | "jump" | "branch" | "end" }
+> {
+  return (
+    node.type === "choice" ||
+    node.type === "jump" ||
+    node.type === "branch" ||
+    node.type === "end"
+  );
 }

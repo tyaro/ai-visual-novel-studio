@@ -115,3 +115,85 @@ M12A-2ではM12A-1の遷移抽出を利用し、次を実装する。
 - Rust生成SchemaとOS側のProject保存・再読込をBranch / Condition Groupで検証した。
 - 狭いNode設定欄でも横スクロールを発生させず条件を編集できる縦配置にした。
 - 自動テスト、製品ビルド、実画面でのBranch成立経路を確認した。
+
+## 9. M12A-2 Scene終端・遷移契約
+
+RuntimeではChoiceを選んだ時点で対象Sceneへ移動し、Endでは進行が停止する。分岐マップと経路検査がRuntimeより多い辺を表示しないよう、Sceneの実行可能範囲を次へ統一する。
+
+- Scene内で最初に現れるChoice、Jump、Branch、Endを終端Nodeとする。
+- Choice / Jump / Branchでは、その終端Nodeが持つ遷移だけをSceneの出辺とする。
+- Endでは出辺を持たず、明示Endingとして扱う。
+- 終端NodeがなくNode列を最後まで実行できるSceneは、Runtimeと同じ暗黙Endingとして扱う。
+- 最初の終端Nodeより後ろのNodeは種類を問わず到達不能警告の対象にする。
+- Command、Dialogue、Narrationは終端Nodeまで順に実行可能とする。
+- 条件式の値を含む状態空間探索は行わず、Choice条件とBranchのtrue / falseは「取り得る経路」として扱う。
+
+この契約はM12A-1の「Jump / Branch以降」をRuntime実挙動へ合わせて一般化するもので、Project JSON形状は変更しない。
+
+## 10. 分岐分析契約
+
+分岐分析はUIへ依存しない純粋関数とし、Scene終端・遷移抽出をInspectorと共有する。
+
+```ts
+interface BranchAnalysis {
+  scenes: BranchSceneSummary[];
+  transitions: SceneTransition[];
+  endings: EndingRoute[];
+  cycles: BranchCycle[];
+  exploredSceneCount: number;
+  pathLimitReached: boolean;
+}
+```
+
+- Scene一覧には開始Scene、到達可否、明示／暗黙Ending、出辺を含める。
+- Ending一覧にはEnding名、Scene、明示／暗黙、開始Sceneからの到達可否、最短の代表経路を含める。
+- 代表経路はScene単位の幅優先探索で求める。同じSceneは最短経路を確定した後に再展開しない。
+- 探索Scene数は既定1,000件を上限とし、上限到達時は分析結果へ`pathLimitReached`を立てる。
+- 上限到達時に未探索のSceneとEndingは「未到達」と断定せず、到達可否が未確認であることをUIへ明示する。
+- 循環は有向グラフの強連結成分で検出し、自己遷移も循環として扱う。
+- 循環があっても分析全体は失敗させず、循環Scene群と上限状態を利用者へ表示する。
+- 存在しない遷移先はProject Command / Rust境界で拒否済みだが、分析関数は不正入力でも例外を投げず未到達辺として保持する。
+
+## 11. 分岐マップ・Ending一覧UI
+
+- 制作モードへ「分岐」を追加し、Project全体の読み取り専用分析画面を表示する。
+- マップは各Sceneをカードとして表示し、START、到達不能、ENDING、CYCLEの状態を区別する。
+- Choice、Jump、Branch成立、Branch不成立を異なる辺ラベルで表示する。
+- Sceneカードまたは遷移先を選ぶとStory Editorの対象Sceneを開く。
+- Ending一覧では到達可能なEndingを先に表示し、代表経路をScene名の連なりで表示する。
+- 暗黙Endingと未到達Endingを明示し、名前のないEndは「名称未設定」と表示する。
+- Scene数、辺数、到達可能Ending数、循環数を概要として表示する。
+- マップとEnding一覧はProjectを変更せず、Undo / Redo履歴にも追加しない。
+
+## 12. Build前検査ゲート
+
+Buildモーダルを開いた時点とBuild実行直前の両方で`inspectProject`を再評価する。
+
+- `error`が1件以上ある場合、出力先が選択済みでもBuild開始を禁止する。
+- `warning`だけがある場合、件数と代表項目を表示し、利用者が「注意を確認して続行」を明示した後だけBuildを許可する。
+- `info`だけの場合は確認を要求しない。
+- Projectが変わるかBuildモーダルを開き直した場合、warning確認状態を破棄する。
+- ゲート不通過時はProject保存とRust Build Commandを呼ばない。
+- 「詳しく確認」から制作アシストのProject Inspectorを開けるようにする。
+- Rust側のProject・Asset検証は防御境界として従来どおりBuild開始後にも実行する。
+
+## 13. M12A-2受け入れ条件
+
+- Choice / Jump / Branch / EndのRuntime終端規則と同じ辺だけを分岐マップへ表示する。
+- 開始Sceneから到達可能／不能なSceneと、明示／暗黙Endingを一覧できる。
+- 各到達可能Endingへ最短の代表経路を表示できる。
+- 自己循環と複数Scene循環を検出し、探索上限を超えてもUIが停止しない。
+- SceneカードからStory Editorの対象Sceneへ移動できる。
+- error findingがあるProjectでは保存・Build Commandを開始しない。
+- warning findingがあるProjectでは利用者の明示確認前にBuildを開始しない。
+- 問題なし、または確認済みwarningだけのProjectは従来のWindows Buildへ進める。
+- TypeScript全テスト、製品ビルド、実画面確認が成功する。
+
+## 14. M12A-2実装結果
+
+- Scene終端と遷移抽出を純粋関数へ統一し、Choice / Jump / Branch / End後の到達不能警告をInspectorと共有した。
+- 幅優先探索による最短のEnding代表経路、明示／暗黙Ending、未到達Scene、Tarjan法による循環、1,000 Sceneの探索上限と上限時の未確認状態を分析・表示できるようにした。
+- 制作モードへ読み取り専用の分岐マップとEnding一覧を追加し、Sceneと遷移先からStory Editorへ移動できるようにした。
+- Buildモーダルにerror停止、warning明示確認、Project変更時の確認破棄を追加し、実行直前にも再検査する二重ゲートにした。
+- errorまたは未確認warningでゲートを通過しない場合は、Project保存とRust Build Commandを開始しない。
+- TypeScriptの型検査、136件の単体テスト、製品ビルド、実ブラウザでのJump経路・暗黙Ending・終端後警告を確認した。

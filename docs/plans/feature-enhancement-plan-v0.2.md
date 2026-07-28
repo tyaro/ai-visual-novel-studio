@@ -59,10 +59,11 @@ M0〜M10で完成した保存、Runtime、AI安全境界、Windows配布、Story
 - Scene / Node複製、横断検索、Jumpによる通常遷移
 - 選択SceneプレビューとProject基本設定
 - AND / OR複合条件、条件分岐Node、Runtime・Inspector対応
+- Runtime終端規則を共有するシーン分岐マップ、Ending代表経路、循環・探索上限検出
+- errorを停止しwarningを明示確認するBuild前検査ゲート
 
 ### 残っている主要課題
 
-- 分岐マップとEnding経路の可視化、Build前検査ゲート
 - 複数セーブ、Auto、Skip、全文Backlog、音量、全画面
 - SE、画面切替、複数立ち絵などの演出
 - 長編向けAIコンテキストとNode単位差分
@@ -104,7 +105,7 @@ M12A-1（完了）:
 - Branchの両辺を含むInspector到達性検査
 - Project Command、OS保存、共有Schemaの検証
 
-M12A-2:
+M12A-2（完了）:
 
 - シーン分岐マップ
 - 全Ending一覧と到達可能経路検査
@@ -169,7 +170,7 @@ OSプレイヤー設定
 5. M11C-1 Schema v2とJump Node（完了）
 6. M11C-2 選択シーンプレビューとProject基本設定（完了）
 7. M12A-1 複合条件と条件分岐Node（完了）
-8. M12A-2 分岐マップ・Ending経路・Build検査ゲート
+8. M12A-2 分岐マップ・Ending経路・Build検査ゲート（完了）
 9. M12B Runtime操作性
 10. M13A 演出
 11. M13B AI拡張
@@ -188,4 +189,4 @@ OSプレイヤー設定
 
 ## 8. 次の着手点
 
-次はM12A-2「分岐マップ・Ending経路・Build検査ゲート」を実装する。M12A全体の契約は`docs/design/13-branch-quality-v0.1.md`で定義する。
+次はM12B「Runtime操作性」を実装する。まず複数セーブと全文Backlogの保存・表示契約を設計し、その後にAuto、Skip、音量、全画面とOSアプリデータ領域へのプレイヤー設定保存へ進む。

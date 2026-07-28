@@ -199,4 +199,42 @@ describe("inspectProject", () => {
     expect(ids).not.toContain("variable.unused:affection");
     expect(ids).not.toContain("variable.unused:promise-kept");
   });
+
+  it("uses Runtime terminal rules for Choice, End, and implicit endings", () => {
+    const project = structuredClone(sampleProject);
+    project.story.startSceneId = "scene-start";
+    project.story.scenes = [
+      {
+        id: "scene-start",
+        title: "開始",
+        nodes: [
+          {
+            id: "choice-route",
+            type: "choice",
+            choices: [
+              {
+                id: "to-implicit",
+                label: "進む",
+                targetSceneId: "scene-implicit",
+              },
+            ],
+          },
+          { id: "end-after-choice", type: "end", endingName: "到達不能" },
+        ],
+      },
+      {
+        id: "scene-implicit",
+        title: "余韻",
+        nodes: [{ id: "last-line", type: "narration", text: "おわり" }],
+      },
+    ];
+
+    const ids = inspectProject(project).map((finding) => finding.id);
+
+    expect(ids).toContain(
+      "story.node.unreachable-after-choice:scene-start:choice-route",
+    );
+    expect(ids).not.toContain("story.scene.no-ending-path:scene-start");
+    expect(ids).not.toContain("story.scene.no-ending-path:scene-implicit");
+  });
 });

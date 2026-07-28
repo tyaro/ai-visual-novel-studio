@@ -1,8 +1,8 @@
 import type { Project } from "./types";
 import { conditionLeaves } from "./conditions";
 import {
-  executableSceneNodes,
-  firstTerminalTransfer,
+  firstSceneTerminal,
+  sceneEnding,
   sceneTransitions,
 } from "./story-graph";
 
@@ -68,18 +68,23 @@ function inspectSceneCompletion(project: Project, findings: ProjectFinding[]): v
         message: "シーンにノードがありません。",
       });
     }
-    const transfer = firstTerminalTransfer(scene);
-    const transferIndex = transfer
-      ? scene.nodes.findIndex((node) => node.id === transfer.id)
+    const terminal = firstSceneTerminal(scene);
+    const terminalIndex = terminal
+      ? scene.nodes.findIndex((node) => node.id === terminal.id)
       : -1;
-    if (transfer && transferIndex < scene.nodes.length - 1) {
-      const label = transfer.type === "jump" ? "Jump" : "条件分岐";
+    if (terminal && terminalIndex < scene.nodes.length - 1) {
+      const label = {
+        choice: "選択肢",
+        jump: "Jump",
+        branch: "条件分岐",
+        end: "End",
+      }[terminal.type];
       findings.push({
-        id: `story.node.unreachable-after-${transfer.type}:${scene.id}:${transfer.id}`,
+        id: `story.node.unreachable-after-${terminal.type}:${scene.id}:${terminal.id}`,
         severity: "warning",
         category: "story",
         target: scene.title,
-        message: `${label} Node以降の${scene.nodes.length - transferIndex - 1}個のNodeには到達しません。`,
+        message: `${label} Node以降の${scene.nodes.length - terminalIndex - 1}個のNodeには到達しません。`,
       });
     }
     if (!canReachEnd.has(scene.id)) {
@@ -231,9 +236,7 @@ function collectReachableScenes(project: Project, startSceneId: string): Set<str
 function collectScenesThatCanReachEnd(project: Project): Set<string> {
   const canReachEnd = new Set(
     project.story.scenes
-      .filter((scene) =>
-        executableSceneNodes(scene).some((node) => node.type === "end"),
-      )
+      .filter((scene) => sceneEnding(scene) !== null)
       .map((scene) => scene.id),
   );
   let changed = true;
