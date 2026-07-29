@@ -20,35 +20,18 @@
   import StudioToolbar from "./lib/components/StudioToolbar.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
   import WorkspaceViewControls from "./lib/components/WorkspaceViewControls.svelte";
-  import {
-    buildAiConversationContext,
-    createChatMessage,
-  } from "./lib/ai/conversation";
-  import {
-    createAiFailureRecovery,
-    createAiRetryRequest,
-  } from "./lib/ai/fallback";
   import { createAiGateway } from "./lib/ai/gateway";
-  import {
-    commandLabel,
-    previewAiProposal,
-  } from "./lib/ai/proposal";
-  import {
-    buildSelectedStoryBibleContext,
-    isSelectedStoryBibleContextEmpty,
-    selectedStoryBibleContextHasSensitiveFields,
-  } from "./lib/ai/story-bible-context";
-  import {
-    buildFocusedProject,
-    isProjectFocusSelectionEmpty,
-  } from "./lib/ai/project-focus";
+  import { commandLabel } from "./lib/ai/proposal";
   import {
     DEFAULT_AI_PROVIDER,
-    type AiProposal,
     type AiProviderConfig,
     type ChatMessage,
-    type GenerateAiProposalRequest,
   } from "./lib/ai/types";
+  import {
+    createAssistantLifecycleCoordinator,
+    type AssistantLifecycleUpdate,
+    type PreparedAssistantRequest,
+  } from "./lib/assistant/assistant-lifecycle";
   import { createAssistantSessionCoordinator } from "./lib/assistant/assistant-session";
   import type { AssistantWorkspaceActions } from "./lib/assistant/assistant-workspace";
   import {
@@ -97,13 +80,7 @@
     type StudioSnapshot,
   } from "./lib/history/studio-history";
   import { applySceneStudioDuplication } from "./lib/history/scene-duplication";
-  import {
-    GUIDED_WORKFLOWS,
-    advanceGuidedWorkflow,
-    recommendGuidedWorkflow,
-    startGuidedWorkflow,
-    type GuidedWorkflowId,
-  } from "./lib/guided/workflows";
+  import type { GuidedWorkflowId } from "./lib/guided/workflows";
   import {
     assessProjectCompletion,
     type ProjectCompletionStepId,
@@ -134,6 +111,11 @@
   const draftTransition = createDraftTransitionCoordinator();
   const assistantSession = createAssistantSessionCoordinator();
   const chatHistory = createChatHistoryCoordinator(gateway);
+  const assistantLifecycle = createAssistantLifecycleCoordinator(
+    assistantSession,
+    aiGateway,
+    normalizeProjectError,
+  );
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -493,302 +475,135 @@
   }
 
   function setAssistantMode(nextMode: "guide" | "ai"): void {
-    const current = $assistantSession;
-    if (current.mode === nextMode) return;
-    assistantSession.setMode(nextMode);
-    assistantSession.setDraft("");
-    assistantSession.setInlineError("");
-    if (nextMode === "ai" && current.guidedWorkflow) {
-      assistantSession.setGuidedWorkflow(null);
-      setMessages([
-        ...$assistantSession.messages,
-        createChatMessage(
-          "assistant",
-          "固定ガイドを中断しました。必要なら制作ガイドから最初から再開できます。",
-          "固定ガイド · 中断",
-        ),
-      ]);
-    }
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.setMode(nextMode),
+    );
   }
 
   function beginGuidedWorkflow(
     workflowId: GuidedWorkflowId,
     recommendation?: string,
   ): void {
-    if ($assistantSession.aiBusy || $assistantSession.chatHistoryBusy) return;
-    assistantSession.setFailureRecovery(null);
-    if ($assistantSession.pendingProposal) {
-      settlePendingProposal("変更案 · 新しいガイドにより破棄");
-    }
-    const definition = GUIDED_WORKFLOWS.find((workflow) => workflow.id === workflowId);
-    if (!definition) return;
-    const guidedWorkflow = startGuidedWorkflow(workflowId, project);
-    assistantSession.setMode("guide");
-    assistantSession.setGuidedWorkflow(guidedWorkflow);
-    assistantSession.setDraft("");
-    assistantSession.setInlineError("");
-    const prompt = recommendation
-      ? `${recommendation}\n\n${guidedWorkflow.prompt.message}`
-      : guidedWorkflow.prompt.message;
-    setMessages([
-      ...$assistantSession.messages,
-      createChatMessage("user", `固定ガイド「${definition.label}」を開始`),
-      createChatMessage(
-        "assistant",
-        prompt,
-        guidedWorkflow.prompt.progressLabel,
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.beginGuidedWorkflow(
+        workflowId,
+        project,
+        recommendation,
       ),
-    ]);
+    );
   }
 
   function beginRecommendedWorkflow(): void {
-    if ($assistantSession.aiBusy || $assistantSession.chatHistoryBusy) return;
-    assistantSession.setFailureRecovery(null);
-    if ($assistantSession.pendingProposal) {
-      settlePendingProposal("変更案 · 次作業確認により破棄");
-    }
-    const recommendation = recommendGuidedWorkflow(project);
-    if (recommendation.workflowId) {
-      beginGuidedWorkflow(recommendation.workflowId, recommendation.message);
-      return;
-    }
-    assistantSession.setGuidedWorkflow(null);
-    assistantSession.setDraft("");
-    assistantSession.setInlineError("");
-    setMessages([
-      ...$assistantSession.messages,
-      createChatMessage("user", "おすすめの次作業を確認"),
-      createChatMessage(
-        "assistant",
-        recommendation.message,
-        "固定ガイド · Project診断",
-      ),
-    ]);
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.beginRecommendedWorkflow(project),
+    );
   }
 
   function sendGuidedAnswer(): void {
-    const current = $assistantSession;
-    const answer = current.draft.trim();
-    if (!answer || !current.guidedWorkflow || current.chatHistoryBusy) return;
-    const result = advanceGuidedWorkflow(
-      current.guidedWorkflow.state,
-      answer,
-      project,
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.submitGuidedAnswer(project),
     );
-    if (!result.ok) {
-      assistantSession.setInlineError(result.error);
-      return;
-    }
-
-    setMessages([...current.messages, createChatMessage("user", answer)]);
-    assistantSession.setDraft("");
-    assistantSession.setInlineError("");
-    if (result.kind === "prompt") {
-      assistantSession.setGuidedWorkflow(result.session);
-      setMessages([
-        ...$assistantSession.messages,
-        createChatMessage(
-          "assistant",
-          result.session.prompt.message,
-          result.session.prompt.progressLabel,
-        ),
-      ]);
-      return;
-    }
-
-    try {
-      presentProposal(
-        result.proposal,
-        `${result.proposal.commands.length}件の変更案 · 固定ガイド`,
-        "固定ガイド · Projectへの差分なし",
-      );
-      assistantSession.setGuidedWorkflow(null);
-    } catch (error) {
-      const normalized = normalizeProjectError(error);
-      assistantSession.setInlineError(
-        `固定ガイドの変更案を検証できませんでした。${normalized.message}`,
-      );
-      notify(normalized.message, "error");
-    }
   }
 
   async function sendMessage(): Promise<void> {
-    const current = $assistantSession;
-    if (current.mode === "guide") {
+    if ($assistantSession.mode === "guide") {
       sendGuidedAnswer();
       return;
     }
-    const prompt = current.draft.trim();
-    if (!prompt || current.aiBusy || current.chatHistoryBusy) return;
 
-    const contextResult = buildSelectedStoryBibleContext(
-      storyBible,
-      current.storyBibleContextSelection,
-    );
-    if (!contextResult.ok) {
-      assistantSession.setInlineError(contextResult.error.message);
-      notify(contextResult.error.message, "error");
-      return;
-    }
-    const focusResult = buildFocusedProject(
+    const result = assistantLifecycle.prepareAiRequest({
       project,
-      current.projectFocusSelection,
-    );
-    if (!focusResult.ok) {
-      assistantSession.setInlineError(focusResult.error.message);
-      notify(focusResult.error.message, "error");
+      storyBible,
+      provider: aiConfig,
+    });
+    if (result.status === "ignored") return;
+    if (result.status === "invalid") {
+      notify(result.error.message, "error");
       return;
     }
-    const storyBibleContext = isSelectedStoryBibleContextEmpty(contextResult.context)
-      ? undefined
-      : contextResult.context;
     if (
-      storyBibleContext &&
-      selectedStoryBibleContextHasSensitiveFields(storyBibleContext) &&
+      result.prepared.requiresSensitiveConfirmation &&
       !window.confirm(
         "選択した設定資料に秘密または伏線が含まれています。外部AI Providerへ送信してよいですか？",
       )
     ) {
       return;
     }
-
-    const conversation = buildAiConversationContext(current.messages);
-    if (current.pendingProposal) {
-      settlePendingProposal("変更案 · 新しい依頼により破棄");
-    }
-    assistantSession.setFailureRecovery(null);
-    setMessages([
-      ...$assistantSession.messages,
-      createChatMessage("user", prompt),
-    ]);
-    assistantSession.setDraft("");
-    await executeAiRequest({
-      provider: structuredClone(aiConfig),
-      prompt,
-      conversation,
-      project: structuredClone(project),
-      storyBibleContext: storyBibleContext
-        ? structuredClone(storyBibleContext)
-        : undefined,
-      projectFocus: isProjectFocusSelectionEmpty(
-        current.projectFocusSelection,
-      )
-        ? undefined
-        : structuredClone(current.projectFocusSelection),
-    });
+    await executePreparedAiRequest(result.prepared);
   }
 
-  async function executeAiRequest(
-    request: GenerateAiProposalRequest,
-    keepRecoveryVisible = false,
+  async function executePreparedAiRequest(
+    prepared: PreparedAssistantRequest,
   ): Promise<void> {
-    assistantSession.setInlineError("");
-    if (!keepRecoveryVisible) assistantSession.setFailureRecovery(null);
-    assistantSession.setAiBusy(true);
-    try {
-      const proposal = await aiGateway.generateProposal(request);
-      assistantSession.setFailureRecovery(null);
-      presentProposal(
-        proposal,
-        `${proposal.commands.length}件の変更案 · AI相談`,
-        "AI相談 · Projectへの差分なし",
-      );
-    } catch (error) {
-      const normalized = normalizeProjectError(error);
-      assistantSession.setFailureRecovery(
-        createAiFailureRecovery(request, normalized),
-      );
-      notify(normalized.message, "error");
-    } finally {
-      assistantSession.setAiBusy(false);
+    const begun = assistantLifecycle.beginAiRequest(prepared);
+    if (!begun) return;
+    persistAssistantMessages(begun.historyMessages);
+
+    const result = await assistantLifecycle.executeAiRequest(begun);
+    if (result.status === "completed") {
+      persistAssistantMessages(result.historyMessages);
+    } else if (result.status === "failure") {
+      notify(result.error.message, "error");
     }
   }
 
   async function retryFailedAiRequest(): Promise<void> {
-    const current = $assistantSession;
-    const recovery = current.failureRecovery;
-    if (!recovery || current.aiBusy || current.chatHistoryBusy) return;
-    await executeAiRequest(createAiRetryRequest(recovery, aiConfig), true);
+    const prepared = assistantLifecycle.prepareRetry(aiConfig);
+    if (prepared) await executePreparedAiRequest(prepared);
   }
 
   function continueWithOfflineFallback(): void {
-    const current = $assistantSession;
-    const recovery = current.failureRecovery;
-    if (!recovery || current.aiBusy || current.chatHistoryBusy) return;
-    assistantSession.setFailureRecovery(null);
-    if (recovery.plan.workflowId) {
-      beginGuidedWorkflow(
-        recovery.plan.workflowId,
-        `AI相談の依頼は履歴に保持されています。${recovery.plan.workflowReason}`,
-      );
-      return;
-    }
-    assistantSession.setMode("guide");
-    assistantSession.setGuidedWorkflow(null);
-    assistantSession.setDraft("");
-    assistantSession.setInlineError("");
-    setMessages([
-      ...$assistantSession.messages,
-      createChatMessage(
-        "assistant",
-        `AI相談の依頼は履歴に保持されています。${recovery.plan.workflowReason} 外部AIが利用できるようになったら、AI相談から同じ内容を再度依頼できます。`,
-        "AI障害 · 制作ガイドへ切替",
-      ),
-    ]);
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.continueOffline(project),
+    );
   }
 
   function dismissAiFailure(): void {
-    if ($assistantSession.aiBusy) return;
-    assistantSession.setFailureRecovery(null);
-  }
-
-  function presentProposal(
-    proposal: AiProposal,
-    pendingLabel: string,
-    emptyLabel: string,
-  ): void {
-    const result = previewAiProposal(project, proposal);
-    if (!result.ok) {
-      throw {
-        code: result.error.code,
-        message: `${result.commandIndex + 1}件目の変更を検証できません: ${result.error.message}`,
-      };
-    }
-    const assistantMessage = createChatMessage(
-      "assistant",
-      proposal.summary,
-      result.preview.changes.length > 0 ? pendingLabel : emptyLabel,
-    );
-    if (result.preview.changes.length > 0) {
-      assistantSession.stageProposal(result.preview, assistantMessage);
-    } else {
-      setMessages([...$assistantSession.messages, assistantMessage]);
-    }
+    assistantLifecycle.dismissFailure();
   }
 
   function applyPendingProposal(): void {
-    const pending = $assistantSession.pendingProposal;
-    if (!pending) return;
-    const guided = pending.preview.proposal.provider === "guided-workflow";
-    const appliedCount = pending.preview.proposal.commands.length;
-    const nextProject = pending.preview.nextProject;
-    applyProjectTransition(
-      guided
-        ? `固定ガイド変更（${appliedCount}件）`
-        : `AI変更（${appliedCount}件）`,
-      nextProject,
-      true,
+    const application = assistantLifecycle.prepareProposalApply();
+    if (
+      !application ||
+      !applyProjectTransition(
+        application.label,
+        application.nextProject,
+        true,
+      )
+    ) {
+      return;
+    }
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.confirmProposalApplied(),
     );
-    settlePendingProposal(`${appliedCount}件の変更 · 適用済み`);
-    notify(guided ? "固定ガイドの変更案を適用しました。" : "AIの変更案を適用しました。", "success");
+    notify(application.notification, "success");
   }
 
   function discardPendingProposal(): void {
-    settlePendingProposal("変更案 · 破棄済み");
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.discardProposal(),
+    );
   }
 
   function settlePendingProposal(commandLabel: string): void {
-    const messages = assistantSession.settlePendingProposal(commandLabel);
+    handleAssistantLifecycleUpdate(
+      assistantLifecycle.discardProposal(commandLabel),
+    );
+  }
+
+  function handleAssistantLifecycleUpdate(
+    update: AssistantLifecycleUpdate,
+  ): void {
+    persistAssistantMessages(update.historyMessages);
+    if (update.notificationError) {
+      notify(update.notificationError.message, "error");
+    }
+  }
+
+  function persistAssistantMessages(
+    messages: ChatMessage[] | undefined,
+  ): void {
     if (messages && session) queueChatHistorySave(session, messages);
   }
 
@@ -801,6 +616,7 @@
     }
     const activeSession = session;
     const previousState = assistantSession.snapshot();
+    assistantLifecycle.invalidate();
     const resetMessages = assistantSession.resetForProject(project.title);
     if (!activeSession) return;
     const target = createChatHistoryTarget(activeSession);
@@ -1214,6 +1030,7 @@
     session = nextSession;
     project = nextSession.project;
     editHistory = createStudioEditHistory();
+    assistantLifecycle.invalidate(true);
     assistantSession.resetForProject(nextSession.project.title);
     isDirty = false;
     autosaveState = "idle";
@@ -1298,11 +1115,6 @@
         "error",
       );
     }
-  }
-
-  function setMessages(nextMessages: ChatMessage[], persist = true): void {
-    const messages = assistantSession.setMessages(nextMessages);
-    if (persist && session) queueChatHistorySave(session, messages);
   }
 
   function queueChatHistorySave(
@@ -1417,7 +1229,7 @@
   }
 
   function clearAiTransientState(resetAssistantMode = false): void {
-    assistantSession.clearTransient(resetAssistantMode);
+    assistantLifecycle.invalidate(resetAssistantMode);
   }
 
   function openAiSettings(): void {
