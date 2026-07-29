@@ -10,7 +10,7 @@
 
 M14D-1AからM14D-1DでAsset Library、Draft transition、Studio Toolbar、制作モードタブを分離した。`StudioApp`は2,285行から1,893行へ減少したが、AI制作アシストには次が残っている。
 
-- 13個の会話・提案・入力・永続化状態
+- 12個の会話・提案・入力状態と1個の永続化queue handle
 - 固定ガイド、AI要求、提案適用、失敗復旧、履歴リセットの操作
 - 会話履歴のload、直列save、clear
 - 制作アシスト画面の表示
@@ -186,9 +186,10 @@ AI要求は次の2段階に分ける。
 
 実施:
 
-- 13個の状態を1つのCoordinatorへ集約する。
+- 12個のUI／session状態を、pending previewとmessage IDを統合した11 fieldのsnapshotへ集約する。
 - pending previewとmessage IDをatomicにする。
 - Project編集／切替／会話reset用のlifecycle操作を追加する。
+- 永続化queue handleである`chatSaveChain`はM14D-1E3まで親に残す。
 - AI Gateway、Project Gateway、Project transition、UI markupは移動しない。
 
 テスト:

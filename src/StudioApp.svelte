@@ -34,26 +34,20 @@
   import {
     createAiFailureRecovery,
     createAiRetryRequest,
-    type AiFailureRecovery,
   } from "./lib/ai/fallback";
   import { createAiGateway } from "./lib/ai/gateway";
   import {
     commandLabel,
     previewAiProposal,
-    type AiProposalPreview,
   } from "./lib/ai/proposal";
   import {
     buildSelectedStoryBibleContext,
-    createEmptyStoryBibleContextSelection,
     isSelectedStoryBibleContextEmpty,
     selectedStoryBibleContextHasSensitiveFields,
-    type StoryBibleContextSelection,
   } from "./lib/ai/story-bible-context";
   import {
     buildFocusedProject,
-    createEmptyProjectFocusSelection,
     isProjectFocusSelectionEmpty,
-    type ProjectFocusSelection,
   } from "./lib/ai/project-focus";
   import {
     DEFAULT_AI_PROVIDER,
@@ -62,6 +56,7 @@
     type ChatMessage,
     type GenerateAiProposalRequest,
   } from "./lib/ai/types";
+  import { createAssistantSessionCoordinator } from "./lib/assistant/assistant-session";
   import {
     applyStoryBibleCommand,
     createEmptyStoryBible,
@@ -109,7 +104,6 @@
     recommendGuidedWorkflow,
     startGuidedWorkflow,
     type GuidedWorkflowId,
-    type GuidedWorkflowSession,
   } from "./lib/guided/workflows";
   import {
     assessProjectCompletion,
@@ -139,6 +133,7 @@
   const aiGateway = createAiGateway();
   const studioCapabilities = getStudioCapabilities(gateway.native);
   const draftTransition = createDraftTransitionCoordinator();
+  const assistantSession = createAssistantSessionCoordinator();
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -171,20 +166,7 @@
   let buildWarningSignature = "";
   let buildWarningsAcknowledged = false;
 
-  let draft = "";
   let aiConfig = loadAiConfig();
-  let aiBusy = false;
-  let aiInlineError = "";
-  let aiFailureRecovery: AiFailureRecovery | null = null;
-  let pendingProposal: AiProposalPreview | null = null;
-  let pendingProposalMessageId: string | null = null;
-  let assistantMode: "guide" | "ai" = "guide";
-  let guidedWorkflowSession: GuidedWorkflowSession | null = null;
-  let storyBibleContextSelection: StoryBibleContextSelection =
-    createEmptyStoryBibleContextSelection();
-  let projectFocusSelection: ProjectFocusSelection =
-    createEmptyProjectFocusSelection();
-  let chatHistoryBusy = false;
   let chatSaveChain: Promise<void> = Promise.resolve();
   let showAiSettings = false;
   let aiSettingsBusy = false;
@@ -205,7 +187,6 @@
   let allowWindowClose = false;
   let workspaceViewMode: WorkspaceViewMode = "split";
   let assetsCollapsed = false;
-  let messages: ChatMessage[] = [createConversationGreeting()];
 
   $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
   $: buildReadiness = assessBuildReadiness(project);
@@ -221,13 +202,15 @@
   $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
   $: projectCompletion = assessProjectCompletion(project, runtimePreviewed);
   $: composerPlaceholder =
-    assistantMode === "ai"
+    $assistantSession.mode === "ai"
       ? "自由な相談や創作の依頼を入力してください…"
-      : guidedWorkflowSession?.prompt.placeholder ?? "上の固定ガイドを選んでください";
+      : $assistantSession.guidedWorkflow?.prompt.placeholder ??
+        "上の固定ガイドを選んでください";
   $: composerLabel =
-    assistantMode === "ai"
+    $assistantSession.mode === "ai"
       ? "AIへのメッセージ"
-      : guidedWorkflowSession?.prompt.inputLabel ?? "固定ガイドへの回答";
+      : $assistantSession.guidedWorkflow?.prompt.inputLabel ??
+        "固定ガイドへの回答";
 
   onMount(() => {
     if (aiGateway.native) void refreshCredentialState();
@@ -426,7 +409,7 @@
       project = recovered;
       await restoreStoryBible({ ...session, project: recovered });
       editorRevision += 1;
-      if (pendingProposalMessageId) {
+      if ($assistantSession.pendingProposal) {
         settlePendingProposal("変更案 · Project復旧により破棄");
       }
       editHistory = createStudioEditHistory();
@@ -504,14 +487,15 @@
   }
 
   function setAssistantMode(nextMode: "guide" | "ai"): void {
-    if (assistantMode === nextMode) return;
-    assistantMode = nextMode;
-    draft = "";
-    aiInlineError = "";
-    if (nextMode === "ai" && guidedWorkflowSession) {
-      guidedWorkflowSession = null;
+    const current = $assistantSession;
+    if (current.mode === nextMode) return;
+    assistantSession.setMode(nextMode);
+    assistantSession.setDraft("");
+    assistantSession.setInlineError("");
+    if (nextMode === "ai" && current.guidedWorkflow) {
+      assistantSession.setGuidedWorkflow(null);
       setMessages([
-        ...messages,
+        ...$assistantSession.messages,
         createChatMessage(
           "assistant",
           "固定ガイドを中断しました。必要なら制作ガイドから最初から再開できます。",
@@ -525,37 +509,36 @@
     workflowId: GuidedWorkflowId,
     recommendation?: string,
   ): void {
-    if (aiBusy || chatHistoryBusy) return;
-    aiFailureRecovery = null;
-    if (pendingProposalMessageId) {
-      pendingProposal = null;
+    if ($assistantSession.aiBusy || $assistantSession.chatHistoryBusy) return;
+    assistantSession.setFailureRecovery(null);
+    if ($assistantSession.pendingProposal) {
       settlePendingProposal("変更案 · 新しいガイドにより破棄");
     }
     const definition = GUIDED_WORKFLOWS.find((workflow) => workflow.id === workflowId);
     if (!definition) return;
-    assistantMode = "guide";
-    guidedWorkflowSession = startGuidedWorkflow(workflowId, project);
-    draft = "";
-    aiInlineError = "";
+    const guidedWorkflow = startGuidedWorkflow(workflowId, project);
+    assistantSession.setMode("guide");
+    assistantSession.setGuidedWorkflow(guidedWorkflow);
+    assistantSession.setDraft("");
+    assistantSession.setInlineError("");
     const prompt = recommendation
-      ? `${recommendation}\n\n${guidedWorkflowSession.prompt.message}`
-      : guidedWorkflowSession.prompt.message;
+      ? `${recommendation}\n\n${guidedWorkflow.prompt.message}`
+      : guidedWorkflow.prompt.message;
     setMessages([
-      ...messages,
+      ...$assistantSession.messages,
       createChatMessage("user", `固定ガイド「${definition.label}」を開始`),
       createChatMessage(
         "assistant",
         prompt,
-        guidedWorkflowSession.prompt.progressLabel,
+        guidedWorkflow.prompt.progressLabel,
       ),
     ]);
   }
 
   function beginRecommendedWorkflow(): void {
-    if (aiBusy || chatHistoryBusy) return;
-    aiFailureRecovery = null;
-    if (pendingProposalMessageId) {
-      pendingProposal = null;
+    if ($assistantSession.aiBusy || $assistantSession.chatHistoryBusy) return;
+    assistantSession.setFailureRecovery(null);
+    if ($assistantSession.pendingProposal) {
       settlePendingProposal("変更案 · 次作業確認により破棄");
     }
     const recommendation = recommendGuidedWorkflow(project);
@@ -563,11 +546,11 @@
       beginGuidedWorkflow(recommendation.workflowId, recommendation.message);
       return;
     }
-    guidedWorkflowSession = null;
-    draft = "";
-    aiInlineError = "";
+    assistantSession.setGuidedWorkflow(null);
+    assistantSession.setDraft("");
+    assistantSession.setInlineError("");
     setMessages([
-      ...messages,
+      ...$assistantSession.messages,
       createChatMessage("user", "おすすめの次作業を確認"),
       createChatMessage(
         "assistant",
@@ -578,25 +561,26 @@
   }
 
   function sendGuidedAnswer(): void {
-    const answer = draft.trim();
-    if (!answer || !guidedWorkflowSession || chatHistoryBusy) return;
+    const current = $assistantSession;
+    const answer = current.draft.trim();
+    if (!answer || !current.guidedWorkflow || current.chatHistoryBusy) return;
     const result = advanceGuidedWorkflow(
-      guidedWorkflowSession.state,
+      current.guidedWorkflow.state,
       answer,
       project,
     );
     if (!result.ok) {
-      aiInlineError = result.error;
+      assistantSession.setInlineError(result.error);
       return;
     }
 
-    setMessages([...messages, createChatMessage("user", answer)]);
-    draft = "";
-    aiInlineError = "";
+    setMessages([...current.messages, createChatMessage("user", answer)]);
+    assistantSession.setDraft("");
+    assistantSession.setInlineError("");
     if (result.kind === "prompt") {
-      guidedWorkflowSession = result.session;
+      assistantSession.setGuidedWorkflow(result.session);
       setMessages([
-        ...messages,
+        ...$assistantSession.messages,
         createChatMessage(
           "assistant",
           result.session.prompt.message,
@@ -612,34 +596,40 @@
         `${result.proposal.commands.length}件の変更案 · 固定ガイド`,
         "固定ガイド · Projectへの差分なし",
       );
-      guidedWorkflowSession = null;
+      assistantSession.setGuidedWorkflow(null);
     } catch (error) {
       const normalized = normalizeProjectError(error);
-      aiInlineError = `固定ガイドの変更案を検証できませんでした。${normalized.message}`;
+      assistantSession.setInlineError(
+        `固定ガイドの変更案を検証できませんでした。${normalized.message}`,
+      );
       notify(normalized.message, "error");
     }
   }
 
   async function sendMessage(): Promise<void> {
-    if (assistantMode === "guide") {
+    const current = $assistantSession;
+    if (current.mode === "guide") {
       sendGuidedAnswer();
       return;
     }
-    const prompt = draft.trim();
-    if (!prompt || aiBusy || chatHistoryBusy) return;
+    const prompt = current.draft.trim();
+    if (!prompt || current.aiBusy || current.chatHistoryBusy) return;
 
     const contextResult = buildSelectedStoryBibleContext(
       storyBible,
-      storyBibleContextSelection,
+      current.storyBibleContextSelection,
     );
     if (!contextResult.ok) {
-      aiInlineError = contextResult.error.message;
+      assistantSession.setInlineError(contextResult.error.message);
       notify(contextResult.error.message, "error");
       return;
     }
-    const focusResult = buildFocusedProject(project, projectFocusSelection);
+    const focusResult = buildFocusedProject(
+      project,
+      current.projectFocusSelection,
+    );
     if (!focusResult.ok) {
-      aiInlineError = focusResult.error.message;
+      assistantSession.setInlineError(focusResult.error.message);
       notify(focusResult.error.message, "error");
       return;
     }
@@ -656,15 +646,16 @@
       return;
     }
 
-    const conversation = buildAiConversationContext(messages);
-    if (pendingProposalMessageId) {
+    const conversation = buildAiConversationContext(current.messages);
+    if (current.pendingProposal) {
       settlePendingProposal("変更案 · 新しい依頼により破棄");
     }
-    pendingProposal = null;
-    pendingProposalMessageId = null;
-    aiFailureRecovery = null;
-    setMessages([...messages, createChatMessage("user", prompt)]);
-    draft = "";
+    assistantSession.setFailureRecovery(null);
+    setMessages([
+      ...$assistantSession.messages,
+      createChatMessage("user", prompt),
+    ]);
+    assistantSession.setDraft("");
     await executeAiRequest({
       provider: structuredClone(aiConfig),
       prompt,
@@ -673,9 +664,11 @@
       storyBibleContext: storyBibleContext
         ? structuredClone(storyBibleContext)
         : undefined,
-      projectFocus: isProjectFocusSelectionEmpty(projectFocusSelection)
+      projectFocus: isProjectFocusSelectionEmpty(
+        current.projectFocusSelection,
+      )
         ? undefined
-        : structuredClone(projectFocusSelection),
+        : structuredClone(current.projectFocusSelection),
     });
   }
 
@@ -683,12 +676,12 @@
     request: GenerateAiProposalRequest,
     keepRecoveryVisible = false,
   ): Promise<void> {
-    aiInlineError = "";
-    if (!keepRecoveryVisible) aiFailureRecovery = null;
-    aiBusy = true;
+    assistantSession.setInlineError("");
+    if (!keepRecoveryVisible) assistantSession.setFailureRecovery(null);
+    assistantSession.setAiBusy(true);
     try {
       const proposal = await aiGateway.generateProposal(request);
-      aiFailureRecovery = null;
+      assistantSession.setFailureRecovery(null);
       presentProposal(
         proposal,
         `${proposal.commands.length}件の変更案 · AI相談`,
@@ -696,23 +689,27 @@
       );
     } catch (error) {
       const normalized = normalizeProjectError(error);
-      aiFailureRecovery = createAiFailureRecovery(request, normalized);
+      assistantSession.setFailureRecovery(
+        createAiFailureRecovery(request, normalized),
+      );
       notify(normalized.message, "error");
     } finally {
-      aiBusy = false;
+      assistantSession.setAiBusy(false);
     }
   }
 
   async function retryFailedAiRequest(): Promise<void> {
-    const recovery = aiFailureRecovery;
-    if (!recovery || aiBusy || chatHistoryBusy) return;
+    const current = $assistantSession;
+    const recovery = current.failureRecovery;
+    if (!recovery || current.aiBusy || current.chatHistoryBusy) return;
     await executeAiRequest(createAiRetryRequest(recovery, aiConfig), true);
   }
 
   function continueWithOfflineFallback(): void {
-    const recovery = aiFailureRecovery;
-    if (!recovery || aiBusy || chatHistoryBusy) return;
-    aiFailureRecovery = null;
+    const current = $assistantSession;
+    const recovery = current.failureRecovery;
+    if (!recovery || current.aiBusy || current.chatHistoryBusy) return;
+    assistantSession.setFailureRecovery(null);
     if (recovery.plan.workflowId) {
       beginGuidedWorkflow(
         recovery.plan.workflowId,
@@ -720,12 +717,12 @@
       );
       return;
     }
-    assistantMode = "guide";
-    guidedWorkflowSession = null;
-    draft = "";
-    aiInlineError = "";
+    assistantSession.setMode("guide");
+    assistantSession.setGuidedWorkflow(null);
+    assistantSession.setDraft("");
+    assistantSession.setInlineError("");
     setMessages([
-      ...messages,
+      ...$assistantSession.messages,
       createChatMessage(
         "assistant",
         `AI相談の依頼は履歴に保持されています。${recovery.plan.workflowReason} 外部AIが利用できるようになったら、AI相談から同じ内容を再度依頼できます。`,
@@ -735,8 +732,8 @@
   }
 
   function dismissAiFailure(): void {
-    if (aiBusy) return;
-    aiFailureRecovery = null;
+    if ($assistantSession.aiBusy) return;
+    assistantSession.setFailureRecovery(null);
   }
 
   function presentProposal(
@@ -756,22 +753,19 @@
       proposal.summary,
       result.preview.changes.length > 0 ? pendingLabel : emptyLabel,
     );
-    const nextMessages = [...messages, assistantMessage];
     if (result.preview.changes.length > 0) {
-      messages = trimChatHistory(nextMessages);
-      pendingProposal = result.preview;
-      pendingProposalMessageId = assistantMessage.id;
+      assistantSession.stageProposal(result.preview, assistantMessage);
     } else {
-      setMessages(nextMessages);
+      setMessages([...$assistantSession.messages, assistantMessage]);
     }
   }
 
   function applyPendingProposal(): void {
-    if (!pendingProposal) return;
-    const guided = pendingProposal.proposal.provider === "guided-workflow";
-    const appliedCount = pendingProposal.proposal.commands.length;
-    const nextProject = pendingProposal.nextProject;
-    pendingProposal = null;
+    const pending = $assistantSession.pendingProposal;
+    if (!pending) return;
+    const guided = pending.preview.proposal.provider === "guided-workflow";
+    const appliedCount = pending.preview.proposal.commands.length;
+    const nextProject = pending.preview.nextProject;
     applyProjectTransition(
       guided
         ? `固定ガイド変更（${appliedCount}件）`
@@ -784,43 +778,27 @@
   }
 
   function discardPendingProposal(): void {
-    pendingProposal = null;
     settlePendingProposal("変更案 · 破棄済み");
   }
 
   function settlePendingProposal(commandLabel: string): void {
-    const messageId = pendingProposalMessageId;
-    pendingProposalMessageId = null;
-    if (!messageId) return;
-    setMessages(
-      messages.map((message) =>
-        message.id === messageId ? { ...message, commandLabel } : message,
-      ),
-    );
+    const messages = assistantSession.settlePendingProposal(commandLabel);
+    if (messages && session) queueChatHistorySave(session, messages);
   }
 
   async function resetConversation(): Promise<void> {
     if (
-      chatHistoryBusy ||
+      $assistantSession.chatHistoryBusy ||
       !window.confirm("このProjectの制作アシスト履歴をリセットしますか？ Project本体は変更されません。")
     ) {
       return;
     }
     const activeSession = session;
-    const previousMessages = messages;
-    const previousPendingProposal = pendingProposal;
-    const previousPendingProposalMessageId = pendingProposalMessageId;
-    const previousAiFailureRecovery = aiFailureRecovery;
-    const previousAssistantMode = assistantMode;
-    const previousGuidedWorkflowSession = guidedWorkflowSession;
-    const previousDraft = draft;
-    clearAiTransientState(true);
-    aiInlineError = "";
-    const greeting = createConversationGreeting(project.title);
-    messages = [greeting];
+    const previousState = assistantSession.snapshot();
+    const resetMessages = assistantSession.resetForProject(project.title);
     if (!activeSession) return;
 
-    chatHistoryBusy = true;
+    assistantSession.setChatHistoryBusy(true);
     try {
       await chatSaveChain.catch(() => undefined);
       await gateway.clearChatHistory({
@@ -830,20 +808,14 @@
       await gateway.saveChatHistory({
         rootPath: activeSession.rootPath,
         projectId: activeSession.project.id,
-        messages: [greeting],
+        messages: resetMessages,
       });
       notify("AI会話履歴をリセットしました。", "success");
     } catch (error) {
-      messages = previousMessages;
-      pendingProposal = previousPendingProposal;
-      pendingProposalMessageId = previousPendingProposalMessageId;
-      aiFailureRecovery = previousAiFailureRecovery;
-      assistantMode = previousAssistantMode;
-      guidedWorkflowSession = previousGuidedWorkflowSession;
-      draft = previousDraft;
+      assistantSession.restore(previousState);
       notify(normalizeProjectError(error).message, "error");
     } finally {
-      chatHistoryBusy = false;
+      assistantSession.setChatHistoryBusy(false);
     }
   }
 
@@ -1189,7 +1161,7 @@
       if (bibleChanged) snapshot.storyBible.updatedAt = now;
     }
     if (projectChanged && !options.preserveAiState) {
-      if (pendingProposalMessageId) {
+      if ($assistantSession.pendingProposal) {
         settlePendingProposal("変更案 · Project編集により破棄");
       }
       clearAiTransientState();
@@ -1241,7 +1213,7 @@
     session = nextSession;
     project = nextSession.project;
     editHistory = createStudioEditHistory();
-    clearAiTransientState(true);
+    assistantSession.resetForProject(nextSession.project.title);
     isDirty = false;
     autosaveState = "idle";
     lastAutosavedAt = "";
@@ -1315,21 +1287,23 @@
         projectId: nextSession.project.id,
       });
       if (restored.length > 0) {
-        messages = trimChatHistory(restored);
+        assistantSession.setMessages(restored);
         return;
       }
       const greeting = createConversationGreeting(nextSession.project.title);
-      messages = [greeting];
-      queueChatHistorySave(nextSession, messages);
+      assistantSession.setMessages([greeting]);
+      queueChatHistorySave(nextSession, [greeting]);
       await chatSaveChain;
     } catch (error) {
-      messages = [createConversationGreeting(nextSession.project.title)];
+      assistantSession.setMessages([
+        createConversationGreeting(nextSession.project.title),
+      ]);
       notify(`AI会話履歴を復元できませんでした。${normalizeProjectError(error).message}`, "error");
     }
   }
 
   function setMessages(nextMessages: ChatMessage[], persist = true): void {
-    messages = trimChatHistory(nextMessages);
+    const messages = assistantSession.setMessages(nextMessages);
     if (persist && session) queueChatHistorySave(session, messages);
   }
 
@@ -1455,17 +1429,7 @@
   }
 
   function clearAiTransientState(resetAssistantMode = false): void {
-    const hadGuidedWorkflow = guidedWorkflowSession !== null;
-    pendingProposal = null;
-    pendingProposalMessageId = null;
-    aiFailureRecovery = null;
-    guidedWorkflowSession = null;
-    if (resetAssistantMode) {
-      assistantMode = "guide";
-      storyBibleContextSelection = createEmptyStoryBibleContextSelection();
-      projectFocusSelection = createEmptyProjectFocusSelection();
-    }
-    if (resetAssistantMode || hadGuidedWorkflow) draft = "";
+    assistantSession.clearTransient(resetAssistantMode);
   }
 
   function openAiSettings(): void {
@@ -1691,8 +1655,8 @@
                 <h2>物語をつくる</h2>
               </div>
               <div class="ai-heading-actions">
-                {#if session && messages.length > 1}
-                  <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={chatHistoryBusy || aiBusy}>会話をリセット</button>
+                {#if session && $assistantSession.messages.length > 1}
+                  <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={$assistantSession.chatHistoryBusy || $assistantSession.aiBusy}>会話をリセット</button>
                 {/if}
                 <button
                   class="round-button"
@@ -1708,20 +1672,20 @@
 
             <div class="assistant-mode-switch" role="tablist" aria-label="制作アシスト種別">
               <button
-                class:active={assistantMode === "guide"}
+                class:active={$assistantSession.mode === "guide"}
                 type="button"
                 role="tab"
-                aria-selected={assistantMode === "guide"}
+                aria-selected={$assistantSession.mode === "guide"}
                 onclick={() => setAssistantMode("guide")}
               >
                 <strong>制作ガイド</strong>
                 <span>固定フロー · API不要</span>
               </button>
               <button
-                class:active={assistantMode === "ai"}
+                class:active={$assistantSession.mode === "ai"}
                 type="button"
                 role="tab"
-                aria-selected={assistantMode === "ai"}
+                aria-selected={$assistantSession.mode === "ai"}
                 onclick={() => setAssistantMode("ai")}
               >
                 <strong>AI相談</strong>
@@ -1731,7 +1695,7 @@
 
             <div class="chat-scroll" aria-live="polite">
               <div class="day-separator"><span>今日</span></div>
-              {#each messages as message (message.id)}
+              {#each $assistantSession.messages as message (message.id)}
                 <article class:assistant-message={message.role === "assistant"} class:user-message={message.role === "user"} class="message">
                   {#if message.role === "assistant"}<div class="ai-avatar" aria-hidden="true">✦</div>{/if}
                   <div class="message-body">
@@ -1740,31 +1704,31 @@
                   </div>
                 </article>
               {/each}
-              {#if aiFailureRecovery}
+              {#if $assistantSession.failureRecovery}
                 <AiFallbackCard
-                  recovery={aiFailureRecovery}
-                  busy={aiBusy}
+                  recovery={$assistantSession.failureRecovery}
+                  busy={$assistantSession.aiBusy}
                   onretry={() => void retryFailedAiRequest()}
                   onguide={continueWithOfflineFallback}
                   onsettings={openAiSettings}
                   onclose={dismissAiFailure}
                 />
               {/if}
-              {#if aiInlineError}
+              {#if $assistantSession.inlineError}
                 <article class="message assistant-message ai-error-message">
                   <div class="ai-avatar" aria-hidden="true">!</div>
-                  <div class="message-body"><p>{aiInlineError}</p><span class="command-chip">履歴には保存されません</span></div>
+                  <div class="message-body"><p>{$assistantSession.inlineError}</p><span class="command-chip">履歴には保存されません</span></div>
                 </article>
               {/if}
-              {#if aiBusy}
+              {#if $assistantSession.aiBusy}
                 <article class="message assistant-message ai-thinking">
                   <div class="ai-avatar" aria-hidden="true">✦</div>
                   <div class="message-body"><p><span></span>変更案を生成しています…</p></div>
                 </article>
               {/if}
-              {#if pendingProposal}
+              {#if $assistantSession.pendingProposal}
                 <AiProposalCard
-                  preview={pendingProposal}
+                  preview={$assistantSession.pendingProposal.preview}
                   onapply={applyPendingProposal}
                   oncancel={discardPendingProposal}
                 />
@@ -1779,7 +1743,7 @@
             </div>
 
             <div class="composer-wrap">
-              {#if assistantMode === "guide"}
+              {#if $assistantSession.mode === "guide"}
                 <div class="suggestions guided-suggestions" aria-label="固定制作ガイド">
                   <button type="button" onclick={beginRecommendedWorkflow}>おすすめの次作業</button>
                   {#each GUIDED_WORKFLOWS as workflow (workflow.id)}
@@ -1792,9 +1756,9 @@
                   <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
                 </div>
                 <div class="guided-composer-status">
-                  {#if guidedWorkflowSession}
-                    <span>{guidedWorkflowSession.prompt.progressLabel}</span>
-                    <strong>{guidedWorkflowSession.prompt.inputLabel}</strong>
+                  {#if $assistantSession.guidedWorkflow}
+                    <span>{$assistantSession.guidedWorkflow.prompt.progressLabel}</span>
+                    <strong>{$assistantSession.guidedWorkflow.prompt.inputLabel}</strong>
                   {:else}
                     <span>固定ガイド · 待機中</span>
                     <strong>上のガイドを選ぶと質問が始まります</strong>
@@ -1802,34 +1766,36 @@
                 </div>
               {:else}
                 <div class="suggestions" aria-label="AI入力候補">
-                  <button type="button" onclick={() => (draft = "主人公を『一樹』で追加")}>主人公を提案</button>
-                  <button type="button" onclick={() => (draft = "次のシーンを考えて")}>次のシーンを相談</button>
+                  <button type="button" onclick={() => assistantSession.setDraft("主人公を『一樹』で追加")}>主人公を提案</button>
+                  <button type="button" onclick={() => assistantSession.setDraft("次のシーンを考えて")}>次のシーンを相談</button>
                   <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
                 </div>
                 <AiProjectFocusPicker
                   {project}
-                  selection={projectFocusSelection}
-                  onchange={(next) => (projectFocusSelection = next)}
+                  selection={$assistantSession.projectFocusSelection}
+                  onchange={assistantSession.setProjectFocusSelection}
                 />
                 <AiStoryBibleContextPicker
                   {project}
                   bible={storyBible}
-                  selection={storyBibleContextSelection}
-                  onchange={(next) => (storyBibleContextSelection = next)}
+                  selection={$assistantSession.storyBibleContextSelection}
+                  onchange={assistantSession.setStoryBibleContextSelection}
                 />
               {/if}
               <div class="composer">
                 <textarea
-                  bind:value={draft}
+                  value={$assistantSession.draft}
+                  oninput={(event) =>
+                    assistantSession.setDraft(event.currentTarget.value)}
                   onkeydown={handleComposerKeydown}
                   rows="2"
-                  maxlength={assistantMode === "ai" ? CHAT_MESSAGE_MAX_CHARS : 1_000}
+                  maxlength={$assistantSession.mode === "ai" ? CHAT_MESSAGE_MAX_CHARS : 1_000}
                   aria-label={composerLabel}
                   placeholder={composerPlaceholder}
-                  disabled={assistantMode === "guide" && !guidedWorkflowSession}
+                  disabled={$assistantSession.mode === "guide" && !$assistantSession.guidedWorkflow}
                 ></textarea>
                 <div class="composer-footer">
-                  {#if assistantMode === "ai"}
+                  {#if $assistantSession.mode === "ai"}
                     <button class="provider-indicator" type="button" onclick={openAiSettings}>
                       <i></i>{providerLabel}
                     </button>
@@ -1841,7 +1807,7 @@
                     class="send-button"
                     type="button"
                     onclick={sendMessage}
-                    disabled={!draft.trim() || aiBusy || chatHistoryBusy || (assistantMode === "guide" && !guidedWorkflowSession)}
+                    disabled={!$assistantSession.draft.trim() || $assistantSession.aiBusy || $assistantSession.chatHistoryBusy || ($assistantSession.mode === "guide" && !$assistantSession.guidedWorkflow)}
                     aria-label="送信"
                   >↑</button>
                 </div>
