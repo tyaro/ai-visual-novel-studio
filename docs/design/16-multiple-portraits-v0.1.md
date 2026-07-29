@@ -16,7 +16,7 @@ M13A-2では、M13A-1のStage NodeとRuntime演出状態へ、最大3人の立�
 - 立ち絵の移動アニメーション
 - Stage Actionの再生秒位置や途中状態の保存
 
-これらはM13A-3の対象とする。
+これらはM13A-3の対象とし、契約は`docs/design/17-fade-wait-v0.1.md`で定義する。
 
 ## 2. Projectモデル
 

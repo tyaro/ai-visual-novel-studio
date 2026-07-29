@@ -27,6 +27,7 @@
   } from "../runtime/player-settings";
   import {
     decidePlayback,
+    resolveStageDurationMs,
     type RuntimePlaybackMode,
   } from "../runtime/playback";
   import {
@@ -48,6 +49,7 @@
     RuntimeStageExecutionGuard,
     runtimeStageExecutionKey,
   } from "../runtime/stage-execution";
+  import { waitForStageDuration } from "../runtime/stage-timing";
 
   export let project: Project;
 
@@ -77,6 +79,9 @@
   let voiceElement: HTMLAudioElement | undefined;
   let stageProcessing = false;
   let stageGeneration = 0;
+  let settleStageEarly: (() => void) | null = null;
+  let fadeOverlayOpacity = 0;
+  let fadeTransitionMs = 0;
   let assetGeneration = 0;
   let bgmElementGeneration = 0;
   let textTimer: ReturnType<typeof setInterval> | undefined;
@@ -132,6 +137,11 @@
     void processRuntimeStage(frame, runtimeState);
   } else {
     stageExecutionGuard.leaveStage();
+  }
+  $: if (!stageProcessing) {
+    fadeOverlayOpacity =
+      runtimeState?.presentation.screenFade === "black" ? 1 : 0;
+    fadeTransitionMs = 0;
   }
   $: syncPlaybackSchedule(
     frame,
@@ -200,6 +210,10 @@
   }
 
   function advance(): void {
+    if (settleStageEarly) {
+      settleStageEarly();
+      return;
+    }
     if (!runtimeState) {
       startRuntime();
       return;
@@ -706,6 +720,34 @@
             );
           }
         }
+      } else if (
+        action.type === "fade.out" ||
+        action.type === "fade.in" ||
+        action.type === "wait"
+      ) {
+        const durationMs = resolveStageDurationMs(
+          action.durationMs,
+          playbackMode,
+        );
+        if (action.type === "fade.out") {
+          fadeTransitionMs = durationMs;
+          fadeOverlayOpacity = 1;
+        } else if (action.type === "fade.in") {
+          fadeTransitionMs = durationMs;
+          fadeOverlayOpacity = 0;
+        }
+        const wait = waitForStageDuration(durationMs);
+        settleStageEarly = wait.settleEarly;
+        try {
+          await wait.promise;
+        } finally {
+          if (generation === stageGeneration) {
+            settleStageEarly = null;
+          }
+        }
+        if (!stageEffectIsCurrent(generation, key)) {
+          return;
+        }
       }
       if (!(await canCommitRuntimeStageAfterUpdate(
         tick,
@@ -772,6 +814,8 @@
     bgmElementGeneration += 1;
     stageExecutionGuard.cancel();
     bgmPlaybackGuard.reset();
+    settleStageEarly?.();
+    settleStageEarly = null;
     stageProcessing = false;
     if (bgmElement) {
       bgmElement.pause();
@@ -929,6 +973,13 @@
       : undefined}
   >
     <div class="fallback-light" aria-hidden="true"></div>
+    <div
+      class="screen-fade"
+      class:instant={fadeTransitionMs <= 0 || playbackMode === "skip"}
+      style:opacity={fadeOverlayOpacity}
+      style:transition-duration={`${fadeTransitionMs}ms`}
+      aria-hidden="true"
+    ></div>
     <header class="game-header">
       <div>
         <span>VISUAL NOVEL</span>
@@ -1037,6 +1088,11 @@
         {#if speakerCharacter}<strong>{speakerCharacter.name}</strong>{/if}
         <p>{displayedText || "　"}</p>
         <span class="advance-mark">◆</span>
+      </button>
+    {:else if frame?.type === "stage"}
+      <button class="stage-wait-panel" type="button" onclick={advance} aria-label="演出を進める">
+        <strong>演出中</strong>
+        <span>クリックで待機・フェードを打ち切れます</span>
       </button>
     {/if}
 
@@ -1190,6 +1246,19 @@
     inset: 0;
     pointer-events: none;
   }
+  .screen-fade {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition-property: opacity;
+    transition-timing-function: linear;
+  }
+  .screen-fade.instant {
+    transition-duration: 0ms !important;
+  }
   .character-portrait {
     position: absolute;
     bottom: 0;
@@ -1282,6 +1351,33 @@
     box-shadow: 0 22px 60px rgba(10, 6, 16, .35);
     backdrop-filter: blur(17px);
     cursor: pointer;
+  }
+  .stage-wait-panel {
+    position: absolute;
+    z-index: 3;
+    left: 5%;
+    right: 5%;
+    bottom: 7%;
+    width: 90%;
+    min-height: 18%;
+    display: grid;
+    place-content: center;
+    gap: 8px;
+    padding: 24px;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 14px;
+    color: rgba(255,255,255,.82);
+    background: rgba(18, 14, 26, .72);
+    backdrop-filter: blur(14px);
+    cursor: pointer;
+  }
+  .stage-wait-panel strong {
+    font-size: 14px;
+    letter-spacing: .12em;
+  }
+  .stage-wait-panel span {
+    font-size: 11px;
+    color: rgba(255,255,255,.55);
   }
   .dialogue-panel strong {
     display: block;

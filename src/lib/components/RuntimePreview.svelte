@@ -29,6 +29,7 @@
   } from "../runtime/player-settings";
   import {
     decidePlayback,
+    resolveStageDurationMs,
     type RuntimePlaybackMode,
   } from "../runtime/playback";
   import {
@@ -50,6 +51,7 @@
     RuntimeStageExecutionGuard,
     runtimeStageExecutionKey,
   } from "../runtime/stage-execution";
+  import { waitForStageDuration } from "../runtime/stage-timing";
 
   export let project: Project;
   export let rootPath: string | null;
@@ -101,6 +103,9 @@
   let portraitDecodeState = createRuntimeImageDecodeState();
   let stageProcessing = false;
   let stageGeneration = 0;
+  let settleStageEarly: (() => void) | null = null;
+  let fadeOverlayOpacity = 0;
+  let fadeTransitionMs = 0;
   let assetUrls: Record<string, string> = {};
   let bgmElement: HTMLAudioElement | undefined;
   let bgmElementGeneration = 0;
@@ -184,6 +189,11 @@
     void processRuntimeStage(frame, runtimeState);
   } else {
     stageExecutionGuard.leaveStage();
+  }
+  $: if (!stageProcessing) {
+    fadeOverlayOpacity =
+      runtimeState?.presentation.screenFade === "black" ? 1 : 0;
+    fadeTransitionMs = 0;
   }
   $: syncPlaybackSchedule(
     frame,
@@ -276,6 +286,10 @@
   }
 
   function advance(): void {
+    if (settleStageEarly) {
+      settleStageEarly();
+      return;
+    }
     if (!runtimeState) {
       startRuntime();
       return;
@@ -774,6 +788,34 @@
             "立ち絵を表示できないため、演出を省略しました。",
           );
         }
+      } else if (
+        action.type === "fade.out" ||
+        action.type === "fade.in" ||
+        action.type === "wait"
+      ) {
+        const durationMs = resolveStageDurationMs(
+          action.durationMs,
+          playbackMode,
+        );
+        if (action.type === "fade.out") {
+          fadeTransitionMs = durationMs;
+          fadeOverlayOpacity = 1;
+        } else if (action.type === "fade.in") {
+          fadeTransitionMs = durationMs;
+          fadeOverlayOpacity = 0;
+        }
+        const wait = waitForStageDuration(durationMs);
+        settleStageEarly = wait.settleEarly;
+        try {
+          await wait.promise;
+        } finally {
+          if (generation === stageGeneration) {
+            settleStageEarly = null;
+          }
+        }
+        if (!stageEffectIsCurrent(generation, key)) {
+          return;
+        }
       }
       if (!(await canCommitRuntimeStageAfterUpdate(
         tick,
@@ -838,6 +880,8 @@
     bgmElementGeneration += 1;
     stageExecutionGuard.cancel();
     bgmPlaybackGuard.reset();
+    settleStageEarly?.();
+    settleStageEarly = null;
     stageProcessing = false;
     if (bgmElement) {
       bgmElement.pause();
@@ -1022,6 +1066,13 @@
       <div class="sun-glow"></div>
       <div class="window-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="desk-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div
+        class="screen-fade"
+        class:instant={fadeTransitionMs <= 0 || playbackMode === "skip"}
+        style:opacity={fadeOverlayOpacity}
+        style:transition-duration={`${fadeTransitionMs}ms`}
+        aria-hidden="true"
+      ></div>
       {#if activeScene}
         <div class="preview-portraits" role="group" aria-label="登場人物">
           {#each resolvedPortraits as portrait (portrait.position)}
@@ -1095,9 +1146,9 @@
             <span class="continue-mark">◆</span>
           </button>
         {:else if frame?.type === "stage"}
-          <div class="ready-card">
-            <span>♬</span><strong>演出を処理中</strong><p>背景と音声を準備しています。</p>
-          </div>
+          <button class="ready-card stage-skip" type="button" onclick={advance} aria-label="演出を進める">
+            <span>♬</span><strong>演出を処理中</strong><p>クリックで待機・フェードを打ち切れます。</p>
+          </button>
         {:else}
           <div class="ready-card">
             <span>✦</span><strong>Runtime Preview</strong><p>開始シーンから分岐と変数操作を試せます。</p>
@@ -1210,22 +1261,33 @@
   .desk-lines { position: absolute; left: -2%; right: -2%; bottom: 12%; display: flex; justify-content: space-around; }
   .desk-lines i { width: 27%; height: 75px; background: linear-gradient(#6c4950, #3c303b); clip-path: polygon(8% 0, 94% 0, 100% 100%, 0 100%); }
   .preview-portraits { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+  .screen-fade {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition-property: opacity;
+    transition-timing-function: linear;
+  }
+  .screen-fade.instant { transition-duration: 0ms !important; }
   .preview-portrait { position: absolute; bottom: 55px; width: min(40%, 245px); height: 78%; object-fit: contain; object-position: bottom; filter: drop-shadow(0 10px 18px rgba(29,20,34,.32)); }
   .preview-portrait-fallback { position: absolute; bottom: 75px; width: min(25%, 145px); aspect-ratio: .62; display: grid; place-items: center; border-radius: 50% 50% 13% 13%; color: rgba(255,255,255,.24); background: linear-gradient(145deg, rgba(45,35,58,.72), rgba(92,62,80,.58)); font-size: 42px; }
   .portrait-left { left: 1%; }
   .portrait-center { left: 50%; transform: translateX(-50%); }
   .portrait-right { right: 1%; }
-  .scene-label { position: absolute; z-index: 2; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
-  .novel-box { position: absolute; z-index: 2; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
+  .scene-label { position: absolute; z-index: 3; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
+  .novel-box { position: absolute; z-index: 3; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
   .novel-box strong { display: block; color: #d8ccff; font-size: 12px; margin-bottom: 5px; }
   .novel-box p { margin: 0; color: #f1edf2; font-size: 12px; line-height: 1.8; }
   .continue-mark { position: absolute; right: 16px; bottom: 13px; color: #c1b5ff; font-size: 8px; }
-  .choice-box { position: absolute; z-index: 2; left: 12%; right: 12%; bottom: 24px; display: grid; gap: 7px; padding: 14px; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; background: rgba(20,18,29,.89); backdrop-filter: blur(13px); }
+  .choice-box { position: absolute; z-index: 3; left: 12%; right: 12%; bottom: 24px; display: grid; gap: 7px; padding: 14px; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; background: rgba(20,18,29,.89); backdrop-filter: blur(13px); }
   .choice-box > strong { margin-bottom: 2px; color: #d7d1ed; font-size: 10px; }
   .choice-box button { display: flex; justify-content: space-between; padding: 9px 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 7px; color: #eceaf3; background: rgba(255,255,255,.04); cursor: pointer; font-size: 10px; }
   .choice-box button:hover { border-color: rgba(141,124,255,.55); background: rgba(124,106,226,.16); }
   .choice-box p { margin: 3px 0; color: #d39b9b; font-size: 9px; }
-  .ending-card, .ready-card, .empty-stage-message { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; align-content: center; text-align: center; background: rgba(17,14,25,.34); }
+  .ending-card, .ready-card, .empty-stage-message { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; align-content: center; text-align: center; background: rgba(17,14,25,.34); }
   .ending-card > span { color: #bab1e8; font-size: 8px; letter-spacing: .35em; }
   .ending-card strong { margin: 7px 0 15px; font-size: 18px; }
   .ending-card button, .ready-card button { min-height: 32px; padding: 0 13px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; color: white; background: rgba(124,106,226,.72); cursor: pointer; font-size: 9px; }

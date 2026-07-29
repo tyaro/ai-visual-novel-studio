@@ -455,6 +455,66 @@
             "expression"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "durationMs": {
+              "format": "uint32",
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "fade.out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "durationMs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "durationMs": {
+              "format": "uint32",
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "fade.in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "durationMs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "durationMs": {
+              "format": "uint32",
+              "maximum": 60000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "durationMs"
+          ],
+          "type": "object"
         }
       ]
     },

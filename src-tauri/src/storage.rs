@@ -1302,6 +1302,12 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
     if let Some(portraits) = &state.presentation.portraits {
         validate_runtime_portraits(project, portraits)?;
     }
+    if let Some(screen_fade) = state.presentation.screen_fade {
+        match screen_fade {
+            crate::domain::ScreenFadeState::Clear
+            | crate::domain::ScreenFadeState::Black => {}
+        }
+    }
     if state.variables.len() != project.variables.len() {
         return Err(CommandError::new(
             "RUNTIME_VARIABLES",
@@ -2113,6 +2119,7 @@ mod tests {
                 background_asset_id: Some("asset-bg".to_string()),
                 bgm_asset_id: Some("asset-bgm".to_string()),
                 portraits: None,
+                screen_fade: None,
             },
         };
 
@@ -2190,6 +2197,7 @@ mod tests {
                 background_asset_id: None,
                 bgm_asset_id: None,
                 portraits,
+                screen_fade: None,
             },
         }
     }

@@ -5,7 +5,11 @@ import {
   createDefaultPlayerSettings,
   readNodeKey,
 } from "./player-settings";
-import { decidePlayback, SKIP_DELAY_MS } from "./playback";
+import {
+  decidePlayback,
+  resolveStageDurationMs,
+  SKIP_DELAY_MS,
+} from "./playback";
 
 const state: RuntimeState = {
   currentSceneId: "scene-start",
@@ -107,5 +111,29 @@ describe("runtime playback decisions", () => {
         blocked: false,
       }),
     ).toEqual({ action: "stop-skip", reason: "boundary" });
+  });
+
+  it("does not treat Stage frames as Skip boundaries", () => {
+    const settings = createDefaultPlayerSettings();
+    expect(
+      decidePlayback({
+        mode: "skip",
+        frame: {
+          type: "stage",
+          sceneId: "scene-start",
+          sceneTitle: "Start",
+          nodeId: "stage-1",
+          action: { type: "wait", durationMs: 1_000 },
+        },
+        state,
+        settings,
+        readNodeKeys: new Set(),
+        textComplete: true,
+        blocked: false,
+      }),
+    ).toEqual({ action: "none" });
+    expect(resolveStageDurationMs(1_000, "skip")).toBe(0);
+    expect(resolveStageDurationMs(1_000, "auto")).toBe(1_000);
+    expect(resolveStageDurationMs(500, "manual")).toBe(500);
   });
 });
