@@ -139,7 +139,20 @@ export type StageAction =
       type: "portrait.expression";
       characterId: CharacterId;
       expression: string;
-    };
+    }
+  | { type: "fade.out"; durationMs: number }
+  | { type: "fade.in"; durationMs: number }
+  | { type: "wait"; durationMs: number };
+
+/** 画面フェードの終端状態。clear省略と同等。 */
+export type ScreenFadeState = "clear" | "black";
+
+export const FADE_DURATION_MS_MIN = 0;
+export const FADE_DURATION_MS_MAX = 10_000;
+export const WAIT_DURATION_MS_MIN = 0;
+export const WAIT_DURATION_MS_MAX = 60_000;
+export const DEFAULT_FADE_DURATION_MS = 500;
+export const DEFAULT_WAIT_DURATION_MS = 1_000;
 
 export interface StageNode extends BaseStoryNode {
   type: "stage";
@@ -200,6 +213,7 @@ export interface RuntimePresentationState {
   backgroundAssetId?: AssetId;
   bgmAssetId?: AssetId;
   portraits?: RuntimePortraitState[];
+  screenFade?: ScreenFadeState;
 }
 
 export type PortraitPosition = "left" | "center" | "right";

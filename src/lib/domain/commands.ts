@@ -10,6 +10,12 @@ import type {
   VariableEffect,
   VariableValue,
 } from "./types";
+import {
+  FADE_DURATION_MS_MAX,
+  FADE_DURATION_MS_MIN,
+  WAIT_DURATION_MS_MAX,
+  WAIT_DURATION_MS_MIN,
+} from "./types";
 import { findAssetReferences } from "./asset-references";
 import {
   conditionReferencesVariable,
@@ -768,6 +774,35 @@ function validateStageAction(
       )
     ) {
       return invalidError("立ち絵演出が参照するキャラクターが存在しません。");
+    }
+    return null;
+  }
+  if (
+    action.type === "fade.out" ||
+    action.type === "fade.in" ||
+    action.type === "wait"
+  ) {
+    if (
+      !hasExactKeys(action, ["type", "durationMs"]) ||
+      typeof action.durationMs !== "number" ||
+      !Number.isInteger(action.durationMs)
+    ) {
+      return invalidError(
+        action.type === "wait"
+          ? "待機演出の形式が不正です。"
+          : "フェード演出の形式が不正です。",
+      );
+    }
+    const min =
+      action.type === "wait" ? WAIT_DURATION_MS_MIN : FADE_DURATION_MS_MIN;
+    const max =
+      action.type === "wait" ? WAIT_DURATION_MS_MAX : FADE_DURATION_MS_MAX;
+    if (action.durationMs < min || action.durationMs > max) {
+      return invalidError(
+        action.type === "wait"
+          ? `待機時間は${min}以上${max}以下の整数で指定してください。`
+          : `フェード時間は${min}以上${max}以下の整数で指定してください。`,
+      );
     }
     return null;
   }

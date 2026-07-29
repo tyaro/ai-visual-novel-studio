@@ -234,6 +234,8 @@ function searchableNodeText(project: Project, node: StoryNode): string[] {
         ? portraitPositionLabel(action.position)
         : "",
       "position" in action ? action.position : "",
+      "durationMs" in action ? `${action.durationMs}ms` : "",
+      "durationMs" in action ? String(action.durationMs) : "",
     ];
   }
   return [];
@@ -275,6 +277,9 @@ function stageActionLabel(type: Extract<StoryNode, { type: "stage" }>["action"][
   if (type === "portrait.show") return "立ち絵表示";
   if (type === "portrait.hide") return "立ち絵退場";
   if (type === "portrait.move") return "立ち絵移動";
+  if (type === "fade.out") return "フェードアウト";
+  if (type === "fade.in") return "フェードイン";
+  if (type === "wait") return "待機";
   return "立ち絵表情変更";
 }
 

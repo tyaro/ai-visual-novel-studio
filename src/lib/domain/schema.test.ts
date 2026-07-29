@@ -138,6 +138,21 @@ describe("Project JSON Schema", () => {
           expression: "smile",
         },
       },
+      {
+        id: "stage-fade-out",
+        type: "stage",
+        action: { type: "fade.out", durationMs: 500 },
+      },
+      {
+        id: "stage-fade-in",
+        type: "stage",
+        action: { type: "fade.in", durationMs: 0 },
+      },
+      {
+        id: "stage-wait",
+        type: "stage",
+        action: { type: "wait", durationMs: 1000 },
+      },
     );
     expect(parseProject(input)).toMatchObject({ ok: true });
 

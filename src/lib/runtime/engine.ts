@@ -297,7 +297,11 @@ export function chooseRuntimeChoice(
   state.variables = effected.value;
   state.currentSceneId = choice.targetSceneId;
   state.nodeIndex = 0;
-  state.presentation = presentationForScene(project, choice.targetSceneId);
+  state.presentation = presentationForScene(
+    project,
+    choice.targetSceneId,
+    source.presentation,
+  );
   const presentationValidation = validateRuntimePresentation(
     project,
     state.presentation,
@@ -340,6 +344,10 @@ export function completeRuntimeStage(
       state.presentation.portraits,
       action,
     );
+  } else if (action.type === "fade.out") {
+    state.presentation.screenFade = "black";
+  } else if (action.type === "fade.in") {
+    delete state.presentation.screenFade;
   }
   state.nodeIndex += 1;
   return settleAutomaticNodes(project, state);
@@ -380,6 +388,7 @@ function settleAutomaticNodes(
       state.presentation = presentationForScene(
         project,
         node.targetSceneId,
+        state.presentation,
       );
       const presentationValidation = validateRuntimePresentation(
         project,
@@ -404,7 +413,11 @@ function settleAutomaticNodes(
       }
       state.currentSceneId = targetSceneId;
       state.nodeIndex = 0;
-      state.presentation = presentationForScene(project, targetSceneId);
+      state.presentation = presentationForScene(
+        project,
+        targetSceneId,
+        state.presentation,
+      );
       const presentationValidation = validateRuntimePresentation(
         project,
         state.presentation,
@@ -427,7 +440,29 @@ function validateStageAction(
   project: Project,
   action: StageAction,
 ): RuntimeResult<void> {
-  if (action.type === "bgm.stop") return success(undefined);
+  if (action.type === "bgm.stop") {
+    return success(undefined);
+  }
+  if (
+    action.type === "fade.out" ||
+    action.type === "fade.in" ||
+    action.type === "wait"
+  ) {
+    const max = action.type === "wait" ? 60_000 : 10_000;
+    if (
+      !Number.isInteger(action.durationMs) ||
+      action.durationMs < 0 ||
+      action.durationMs > max
+    ) {
+      return failure(
+        "NODE_INVALID",
+        action.type === "wait"
+          ? "待機演出の時間が不正です。"
+          : "フェード演出の時間が不正です。",
+      );
+    }
+    return success(undefined);
+  }
   if (
     action.type === "portrait.show" ||
     action.type === "portrait.hide" ||
@@ -675,20 +710,31 @@ function validateRuntimePresentation(
       positions.add(portrait.position);
     }
   }
+  if (
+    presentation.screenFade !== undefined &&
+    presentation.screenFade !== "clear" &&
+    presentation.screenFade !== "black"
+  ) {
+    return failure("NODE_INVALID", "セーブデータのフェード状態が不正です。");
+  }
   return success(undefined);
 }
 
 function presentationForScene(
   project: Project,
   sceneId: string,
+  previous?: RuntimeState["presentation"],
 ): RuntimeState["presentation"] {
   const scene = findScene(project, sceneId);
-  if (!scene) return {};
+  if (!scene) {
+    return previous?.screenFade === "black" ? { screenFade: "black" } : {};
+  }
   return {
     ...(scene.backgroundAssetId
       ? { backgroundAssetId: scene.backgroundAssetId }
       : {}),
     ...(scene.bgmAssetId ? { bgmAssetId: scene.bgmAssetId } : {}),
+    ...(previous?.screenFade === "black" ? { screenFade: "black" as const } : {}),
   };
 }
 

@@ -20,6 +20,8 @@ M13A-1では、物語の進行と演出状態を安全に同期するため、�
 
 M13A-2の複数立ち絵、位置、表情、表示、退場の契約は
 `docs/design/16-multiple-portraits-v0.1.md`で定義する。
+M13A-3のフェード、待機、Auto / Skip連携の契約は
+`docs/design/17-fade-wait-v0.1.md`で定義する。
 
 ## 2. Projectモデル
 

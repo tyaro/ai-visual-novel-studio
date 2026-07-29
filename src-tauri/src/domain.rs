@@ -230,6 +230,21 @@ pub enum StageAction {
         #[schemars(length(min = 1), regex(pattern = r"\S"))]
         expression: String,
     },
+    #[serde(rename = "fade.out")]
+    FadeOut {
+        #[schemars(range(min = 0, max = 10_000))]
+        duration_ms: u32,
+    },
+    #[serde(rename = "fade.in")]
+    FadeIn {
+        #[schemars(range(min = 0, max = 10_000))]
+        duration_ms: u32,
+    },
+    #[serde(rename = "wait")]
+    Wait {
+        #[schemars(range(min = 0, max = 60_000))]
+        duration_ms: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -378,6 +393,15 @@ pub struct RuntimePresentationState {
     pub bgm_asset_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub portraits: Option<Vec<RuntimePortraitState>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen_fade: Option<ScreenFadeState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenFadeState {
+    Clear,
+    Black,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -640,6 +664,21 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                     StageAction::PortraitHide { character_id }
                     | StageAction::PortraitMove { character_id, .. } => {
                         validate_stage_portrait_character(project, character_id, &mut errors);
+                    }
+                    StageAction::FadeOut { duration_ms }
+                    | StageAction::FadeIn { duration_ms } => {
+                        if *duration_ms > 10_000 {
+                            errors.push(
+                                "フェード演出の時間は0以上10000以下で指定してください。".to_string(),
+                            );
+                        }
+                    }
+                    StageAction::Wait { duration_ms } => {
+                        if *duration_ms > 60_000 {
+                            errors.push(
+                                "待機演出の時間は0以上60000以下で指定してください。".to_string(),
+                            );
+                        }
                     }
                     StageAction::BackgroundSet { asset_id: None } | StageAction::BgmStop {} => {}
                 },
@@ -1171,6 +1210,36 @@ mod tests {
         .is_err());
         assert!(serde_json::from_value::<StageAction>(serde_json::json!({
             "type": "se.play"
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "fade.out",
+            "durationMs": 500
+        }))
+        .is_ok());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "fade.in",
+            "durationMs": 0
+        }))
+        .is_ok());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "wait",
+            "durationMs": 1000
+        }))
+        .is_ok());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "fade.out",
+            "durationMs": -1
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "wait",
+            "durationMs": 1000,
+            "extra": true
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<StageAction>(serde_json::json!({
+            "type": "fade.in"
         }))
         .is_err());
 

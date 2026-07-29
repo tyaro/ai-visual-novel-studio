@@ -17,6 +17,14 @@
     VariableValue,
   } from "../domain/types";
   import {
+    DEFAULT_FADE_DURATION_MS,
+    DEFAULT_WAIT_DURATION_MS,
+    FADE_DURATION_MS_MAX,
+    FADE_DURATION_MS_MIN,
+    WAIT_DURATION_MS_MAX,
+    WAIT_DURATION_MS_MIN,
+  } from "../domain/types";
+  import {
     normalizedDraftsEqual,
     type DraftGuardReporter,
     type DraftTransitionRequester,
@@ -537,8 +545,33 @@
                           portraitCharacters[0]?.portraits[0]?.expression ??
                           "",
                       }
-                    : { type: "bgm.stop" };
+                    : type === "fade.out" || type === "fade.in"
+                      ? { type, durationMs: DEFAULT_FADE_DURATION_MS }
+                      : type === "wait"
+                        ? { type, durationMs: DEFAULT_WAIT_DURATION_MS }
+                        : { type: "bgm.stop" };
     updateSelectedNode({ ...node, action });
+  }
+
+  function updateStageDuration(
+    node: Extract<StoryNode, { type: "stage" }>,
+    raw: string,
+  ): void {
+    if (
+      node.action.type !== "fade.out" &&
+      node.action.type !== "fade.in" &&
+      node.action.type !== "wait"
+    ) {
+      return;
+    }
+    const durationMs = Number(raw);
+    updateSelectedNode({
+      ...node,
+      action: {
+        ...node.action,
+        durationMs: Number.isFinite(durationMs) ? durationMs : node.action.durationMs,
+      },
+    });
   }
 
   function updatePortraitStageCharacter(
@@ -652,6 +685,15 @@
       if (action.type === "se.play") {
         const assetId = action.assetId;
         return `SE: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
+      }
+      if (action.type === "fade.out") {
+        return `フェードアウト: ${action.durationMs}ms`;
+      }
+      if (action.type === "fade.in") {
+        return `フェードイン: ${action.durationMs}ms`;
+      }
+      if (action.type === "wait") {
+        return `待機: ${action.durationMs}ms`;
       }
       const character =
         project.characters.find(
@@ -977,6 +1019,9 @@
                   <option value="portrait.hide" disabled={!project.characters.length}>立ち絵を退場</option>
                   <option value="portrait.move" disabled={!project.characters.length}>立ち絵を移動</option>
                   <option value="portrait.expression" disabled={!portraitCharacters.length}>立ち絵の表情を変更</option>
+                  <option value="fade.out">フェードアウト</option>
+                  <option value="fade.in">フェードイン</option>
+                  <option value="wait">待機</option>
                 </select>
               </label>
               {#if selectedNode.action.type === "background.set"}
@@ -1094,6 +1139,23 @@
                   </label>
                 {/if}
                 <p class="hint">最初の立ち絵演出から明示管理へ切り替わります。対象が未表示の退場・移動・表情変更も安全に次へ進みます。</p>
+              {:else if selectedNode.action.type === "fade.out" || selectedNode.action.type === "fade.in" || selectedNode.action.type === "wait"}
+                <label>{selectedNode.action.type === "wait" ? "待機時間 (ms)" : "フェード時間 (ms)"}
+                  <input
+                    type="number"
+                    min={selectedNode.action.type === "wait" ? WAIT_DURATION_MS_MIN : FADE_DURATION_MS_MIN}
+                    max={selectedNode.action.type === "wait" ? WAIT_DURATION_MS_MAX : FADE_DURATION_MS_MAX}
+                    step="1"
+                    value={selectedNode.action.durationMs}
+                    oninput={(event) =>
+                      updateStageDuration(selectedNode, event.currentTarget.value)}
+                  />
+                </label>
+                <p class="hint">
+                  {selectedNode.action.type === "wait"
+                    ? `${WAIT_DURATION_MS_MIN}〜${WAIT_DURATION_MS_MAX} ms。Skip中は即時完了します。`
+                    : `${FADE_DURATION_MS_MIN}〜${FADE_DURATION_MS_MAX} ms。Skip中は即時完了します。`}
+                </p>
               {/if}
               <p class="hint">Runtimeはこの演出を一度処理してから次のNodeへ進みます。</p>
             {:else if selectedNode.type === "end"}

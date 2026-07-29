@@ -139,6 +139,9 @@ function inspectAssets(project: Project, findings: ProjectFinding[]): void {
       const action = node.action;
       if (
         action.type === "bgm.stop" ||
+        action.type === "fade.out" ||
+        action.type === "fade.in" ||
+        action.type === "wait" ||
         (action.type === "background.set" &&
           action.assetId === null)
       ) {

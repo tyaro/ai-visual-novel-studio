@@ -881,6 +881,9 @@ describe("applyProjectCommand", () => {
         characterId: "character-akari",
         expression: "smile",
       },
+      { type: "fade.out", durationMs: 500 },
+      { type: "fade.in", durationMs: 0 },
+      { type: "wait", durationMs: 1_000 },
     ] as const;
 
     for (const [index, action] of actions.entries()) {
@@ -915,6 +918,12 @@ describe("applyProjectCommand", () => {
     { type: "portrait.move", characterId: "missing", position: "left" },
     { type: "portrait.expression", characterId: "character-akari", expression: " smile " },
     { type: "portrait.expression", characterId: "character-akari", expression: "missing" },
+    { type: "fade.out" },
+    { type: "fade.out", durationMs: -1 },
+    { type: "fade.in", durationMs: 10_001 },
+    { type: "wait", durationMs: 60_001 },
+    { type: "wait", durationMs: 1_000, extra: true },
+    { type: "fade.out", durationMs: 500.5 },
   ])("rejects a non-canonical untrusted Stage Action %#", (action) => {
     const project = structuredClone(sampleProject);
     project.assets.push(

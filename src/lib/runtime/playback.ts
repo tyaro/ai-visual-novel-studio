@@ -12,6 +12,14 @@ export type PlaybackDecision =
 
 export const SKIP_DELAY_MS = 80;
 
+/** Skip中は時間付きStageを即時完了させる。 */
+export function resolveStageDurationMs(
+  durationMs: number,
+  mode: RuntimePlaybackMode,
+): number {
+  return mode === "skip" ? 0 : durationMs;
+}
+
 export function decidePlayback(input: {
   mode: RuntimePlaybackMode;
   frame: RuntimeFrame | null;
@@ -27,6 +35,11 @@ export function decidePlayback(input: {
     !input.frame ||
     !input.state
   ) {
+    return { action: "none" };
+  }
+
+  // Stageは自己完了し、Auto / Skipの境界にしない。
+  if (input.frame.type === "stage") {
     return { action: "none" };
   }
 

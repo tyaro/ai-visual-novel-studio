@@ -907,4 +907,86 @@ describe("runtime engine", () => {
       error: { code: "VARIABLE_INVALID" },
     });
   });
+
+  it("applies fade and wait Stage actions and keeps screenFade across Scene jumps", () => {
+    const project = branchingProject();
+    project.story.scenes = [
+      {
+        id: "start",
+        title: "開始",
+        nodes: [
+          {
+            id: "fade-out",
+            type: "stage",
+            action: { type: "fade.out", durationMs: 500 },
+          },
+          {
+            id: "wait",
+            type: "stage",
+            action: { type: "wait", durationMs: 250 },
+          },
+          {
+            id: "jump-next",
+            type: "jump",
+            targetSceneId: "next",
+          },
+        ],
+      },
+      {
+        id: "next",
+        title: "次",
+        backgroundAssetId: "asset-classroom-evening",
+        nodes: [
+          {
+            id: "fade-in",
+            type: "stage",
+            action: { type: "fade.in", durationMs: 300 },
+          },
+          {
+            id: "line",
+            type: "narration",
+            text: "明るくなった",
+          },
+        ],
+      },
+    ];
+    project.story.startSceneId = "start";
+
+    let state = createRuntimeState(project);
+    expect(state).toMatchObject({ ok: true });
+    if (!state.ok) throw state.error;
+
+    state = completeRuntimeStage(project, state.value);
+    expect(state).toMatchObject({
+      ok: true,
+      value: { presentation: { screenFade: "black" }, nodeIndex: 1 },
+    });
+    if (!state.ok) throw state.error;
+
+    state = completeRuntimeStage(project, state.value);
+    expect(state).toMatchObject({
+      ok: true,
+      value: {
+        presentation: { screenFade: "black" },
+        currentSceneId: "next",
+        nodeIndex: 0,
+      },
+    });
+    if (!state.ok) throw state.error;
+    expect(state.value.presentation.backgroundAssetId).toBe(
+      "asset-classroom-evening",
+    );
+    expect(state.value.presentation.portraits).toBeUndefined();
+
+    state = completeRuntimeStage(project, state.value);
+    expect(state).toMatchObject({
+      ok: true,
+      value: {
+        presentation: { backgroundAssetId: "asset-classroom-evening" },
+        nodeIndex: 1,
+      },
+    });
+    if (!state.ok) throw state.error;
+    expect(state.value.presentation.screenFade).toBeUndefined();
+  });
 });
