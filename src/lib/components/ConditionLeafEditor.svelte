@@ -100,6 +100,6 @@
 
 <style>
   .condition-leaf { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  label { min-width: 0; display: grid; gap: 4px; color: #777b89; font-size: 7px; font-weight: 600; }
-  input, select { min-width: 0; width: 100%; height: 31px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; color: #d8d8e0; background: #101118; font: inherit; font-size: 8px; }
+  label { min-width: 0; display: grid; gap: 4px; color: var(--text-muted); font-size: 11px; font-weight: 600; }
+  input, select { min-width: 0; width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: #e5e5ec; background: #101118; font: inherit; font-size: 12px; }
 </style>

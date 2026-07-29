@@ -218,22 +218,22 @@
 <style>
   .settings-editor { min-width: 0; height: 100%; overflow: auto; padding: 20px 22px 28px; }
   .settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-  .settings-heading span, .section-heading span { display: block; color: #777a89; font-size: 8px; font-weight: 700; letter-spacing: .15em; }
+  .settings-heading span, .section-heading span { display: block; color: var(--text-subtle); font-size: 10px; font-weight: 700; letter-spacing: .15em; }
   h3 { margin: 4px 0 0; font-size: 16px; }
   section { margin-bottom: 14px; padding: 15px 16px 4px; border: 1px solid var(--line); border-radius: 10px; background: #14151d; }
   .section-heading { margin-bottom: 13px; }
   h4 { margin: 3px 0 0; font-size: 11px; }
-  label { display: block; margin-bottom: 13px; color: #aaaeba; font-size: 9px; font-weight: 600; }
-  input, textarea { width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; outline: 0; color: #ececf2; background: #0f1016; font: inherit; font-size: 10px; }
+  label { display: block; margin-bottom: 13px; color: #aaaeba; font-size: 11px; font-weight: 600; }
+  input, textarea { width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; outline: 0; color: #ececf2; background: #0f1016; font: inherit; font-size: 12px; }
   input { height: 37px; }
   textarea { resize: vertical; line-height: 1.6; }
   input:focus, textarea:focus { border-color: rgba(141,124,255,.6); }
-  label small { display: block; margin-top: 5px; color: #676a78; font-size: 8px; font-weight: 400; }
+  label small { display: block; margin-top: 5px; color: var(--text-subtle); font-size: 10px; font-weight: 400; }
   .dimension-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  button.save { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; color: white; background: #7767df; cursor: pointer; font-size: 9px; font-weight: 600; }
+  button.save { min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; color: white; background: #7767df; cursor: pointer; font-size: 12px; font-weight: 600; }
   button.save:disabled { opacity: .4; cursor: default; }
-  .validation-error { margin: 0 0 12px; color: #e2a1a1; font-size: 8px; line-height: 1.5; }
-  .settings-note { padding: 11px 13px; border-radius: 9px; color: #858896; background: rgba(124,106,226,.08); font-size: 8px; }
+  .validation-error { margin: 0 0 12px; color: #e2a1a1; font-size: 10px; line-height: 1.5; }
+  .settings-note { padding: 11px 13px; border-radius: 9px; color: #858896; background: rgba(124,106,226,.08); font-size: 10px; }
   .settings-note strong { color: #b7b0d4; }
   .settings-note p { margin: 4px 0 0; line-height: 1.6; }
 </style>

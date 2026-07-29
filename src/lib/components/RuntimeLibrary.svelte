@@ -207,11 +207,11 @@
   .runtime-library-backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 24px; color: #eceaf3; background: rgba(7,7,12,.76); backdrop-filter: blur(10px); }
   .runtime-library { width: min(760px, 100%); max-height: min(780px, calc(100vh - 48px)); display: grid; grid-template-rows: auto auto 1fr; overflow: hidden; border: 1px solid rgba(255,255,255,.13); border-radius: 15px; background: #171721; box-shadow: 0 30px 90px rgba(0,0,0,.45); }
   header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid rgba(255,255,255,.08); }
-  header span { color: #8278bb; font-size: 7px; font-weight: 700; letter-spacing: .2em; }
+  header span { color: #8278bb; font-size: 10px; font-weight: 700; letter-spacing: .2em; }
   header h2 { margin: 4px 0 0; font-size: 16px; }
-  header button { width: 34px; height: 34px; border: 1px solid rgba(255,255,255,.11); border-radius: 50%; color: #aaa7b5; background: transparent; cursor: pointer; }
+  header button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 50%; color: #c0bdc9; background: transparent; cursor: pointer; }
   .library-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 9px 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
-  .library-tabs button { min-height: 34px; border: 1px solid transparent; border-radius: 7px; color: #777986; background: transparent; cursor: pointer; font-size: 9px; }
+  .library-tabs button { min-height: 36px; border: 1px solid transparent; border-radius: 7px; color: var(--text-subtle); background: transparent; cursor: pointer; font-size: 11px; }
   .library-tabs button.active { color: #d9d4f5; border-color: rgba(125,109,218,.25); background: rgba(125,109,218,.12); }
   .library-content { min-height: 0; overflow: auto; padding: 13px; }
   .save-list, .backlog-list { display: grid; gap: 8px; }
@@ -221,22 +221,22 @@
   .slot-details { min-width: 0; display: grid; gap: 3px; }
   .slot-details strong, .slot-details span, .slot-details small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slot-details strong { color: #d8d6e0; font-size: 10px; }
-  .slot-details span { color: #aaaab6; font-size: 9px; }
-  .slot-details small { color: #676a76; font-size: 7px; }
+  .slot-details span { color: #aaaab6; font-size: 11px; }
+  .slot-details small { color: var(--text-subtle); font-size: 10px; }
   .slot-actions { display: flex; gap: 5px; }
-  .slot-actions button { min-width: 52px; min-height: 29px; padding: 0 8px; border: 1px solid rgba(124,106,226,.24); border-radius: 7px; color: #c3bcef; background: rgba(124,106,226,.1); cursor: pointer; font-size: 8px; }
+  .slot-actions button { min-width: 56px; min-height: 36px; padding: 0 9px; border: 1px solid rgba(124,106,226,.32); border-radius: 7px; color: #d0c9f2; background: rgba(124,106,226,.11); cursor: pointer; font-size: 11px; }
   .slot-actions button.delete { min-width: 42px; color: #b98b8e; border-color: rgba(194,77,82,.15); background: rgba(194,77,82,.055); }
   .slot-actions button:disabled { opacity: .32; cursor: default; }
   .backlog-list article { padding: 13px 14px; border: 1px solid rgba(255,255,255,.065); border-radius: 10px; background: rgba(255,255,255,.022); }
   .backlog-list article > div { display: flex; align-items: center; gap: 8px; }
-  .backlog-list article > div span { color: #655d91; font-size: 7px; }
-  .backlog-list article > div strong { color: #bfb7ea; font-size: 9px; }
-  .backlog-list article > div small { margin-left: auto; color: #646773; font-size: 7px; }
+  .backlog-list article > div span { color: #655d91; font-size: 10px; }
+  .backlog-list article > div strong { color: #bfb7ea; font-size: 11px; }
+  .backlog-list article > div small { margin-left: auto; color: var(--text-subtle); font-size: 10px; }
   .backlog-list p { margin: 8px 0 0; color: #cccad3; font-size: 10px; line-height: 1.8; white-space: pre-wrap; }
   .empty-library { min-height: 260px; display: grid; place-items: center; align-content: center; text-align: center; }
   .empty-library > span { color: #71699b; font-size: 25px; }
   .empty-library strong { margin-top: 9px; color: #b6b4c0; font-size: 11px; }
-  .empty-library p { margin: 5px 0 0; color: #6f717c; font-size: 8px; }
+  .empty-library p { margin: 5px 0 0; color: var(--text-subtle); font-size: 10px; }
   @media (max-width: 560px) {
     .runtime-library-backdrop { padding: 10px; }
     .runtime-library { max-height: calc(100vh - 20px); }

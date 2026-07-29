@@ -32,6 +32,7 @@
     resolveStageDurationMs,
     type RuntimePlaybackMode,
   } from "../runtime/playback";
+  import { createRuntimeProjectRevision } from "../runtime/project-revision";
   import {
     captureRuntimeImageDecode,
     createRuntimeImageDecodeState,
@@ -58,6 +59,7 @@
   export let gateway: ProjectGateway;
   export let thumbnails: Record<string, string>;
   export let onnotify: (message: string, kind: "success" | "error") => void;
+  export let onactivitychange: (active: boolean) => void = () => {};
   export let scenePreviewRequest: {
     requestId: number;
     sceneId: string;
@@ -71,6 +73,7 @@
 
   let runtimeState: RuntimeState | null = null;
   let runtimeRevision = "";
+  let projectRevision = "";
   let runtimeMessage = "開始ボタンで最初から試遊できます。";
   let saveBusy = false;
   let saveSummaries: RuntimeSaveSummary[] = [];
@@ -113,8 +116,9 @@
     | { type: "project" }
     | { type: "scene"; sceneId: string } = { type: "project" };
 
+  $: projectRevision = createRuntimeProjectRevision(project);
   $: {
-    const nextSaveContext = `${project.id}:${project.updatedAt}:${rootPath ?? ""}`;
+    const nextSaveContext = `${projectRevision}:${rootPath ?? ""}`;
     if (nextSaveContext !== runtimeSaveContext) {
       cancelStageProcessing();
       resetRuntimeAssetContext();
@@ -123,10 +127,11 @@
       runtimeLibraryTab = null;
     }
   }
-  $: if (runtimeState && runtimeRevision !== project.updatedAt) {
+  $: onactivitychange(Boolean(runtimeState));
+  $: if (runtimeState && runtimeRevision !== projectRevision) {
     cancelStageProcessing();
     runtimeState = null;
-    runtimeRevision = project.updatedAt;
+    runtimeRevision = projectRevision;
     runtimeOrigin = { type: "project" };
     runtimeMessage = "Projectが変更されたためプレビューをリセットしました。";
   }
@@ -135,7 +140,7 @@
     cancelStageProcessing();
     runtimeProjectId = project.id;
     runtimeState = null;
-    runtimeRevision = project.updatedAt;
+    runtimeRevision = projectRevision;
     runtimeOrigin = { type: "project" };
     if (hadProject) {
       runtimeMessage =
@@ -312,7 +317,7 @@
       return false;
     }
     runtimeState = result.value;
-    runtimeRevision = project.updatedAt;
+    runtimeRevision = projectRevision;
     if (message) runtimeMessage = message;
     return true;
   }
@@ -378,7 +383,7 @@
       mergeHistoryReadProgress(resumed.value);
       cancelStageProcessing();
       runtimeState = resumed.value;
-      runtimeRevision = project.updatedAt;
+      runtimeRevision = projectRevision;
       runtimeOrigin = { type: "project" };
       runtimeMessage = `${saveSlotLabel(slot)}から再開しました。`;
       onnotify(`${saveSlotLabel(slot)}をロードしました。`, "success");
@@ -437,7 +442,7 @@
   function resetRuntime(): void {
     cancelStageProcessing();
     runtimeState = null;
-    runtimeRevision = project.updatedAt;
+    runtimeRevision = projectRevision;
     runtimeOrigin = { type: "project" };
     runtimeMessage = "Runtimeをリセットしました。";
   }
@@ -1161,30 +1166,37 @@
     </div>
 
     <div class="preview-controls">
-      <button class="play-button" type="button" onclick={runtimeState ? advance : startRuntime} disabled={!activeScene || frame?.type === "choice" || frame?.type === "end"} aria-label="次へ">
-        {runtimeState ? "▶" : "▷"}
-      </button>
-      <span>{runtimeMessage}</span>
-      <div class="control-spacer"></div>
-      <RuntimePlayerControls
-        settings={playerSettings}
-        fullscreenActive={previewFullscreen}
-        autoActive={playbackMode === "auto"}
-        skipActive={playbackMode === "skip"}
-        panelOpen={playerPanelOpen}
-        disabled={frame?.type !== "text"}
-        variant="preview"
-        ontoggleauto={toggleAuto}
-        ontoggleskip={toggleSkip}
-        onupdate={updatePlayerSettings}
-        ontogglefullscreen={toggleFullscreen}
-        onpanelchange={(open) => (playerPanelOpen = open)}
-      />
-      <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Save</button>
-      <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Load</button>
-      <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={!rootPath || saveBusy || stageProcessing || frame?.type === "stage"}>Slots</button>
-      <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>Backlog</button>
-      <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
+      <div class="runtime-control-group progress-controls" role="group" aria-label="進行">
+        <button class="play-button" type="button" onclick={runtimeState ? advance : startRuntime} disabled={!activeScene || frame?.type === "choice" || frame?.type === "end"} aria-label="次へ">
+          {runtimeState ? "▶" : "▷"}
+        </button>
+        <span class="runtime-message">{runtimeMessage}</span>
+      </div>
+      <div class="runtime-control-group playback-controls" role="group" aria-label="再生">
+        <RuntimePlayerControls
+          settings={playerSettings}
+          fullscreenActive={previewFullscreen}
+          autoActive={playbackMode === "auto"}
+          skipActive={playbackMode === "skip"}
+          panelOpen={playerPanelOpen}
+          disabled={frame?.type !== "text"}
+          variant="preview"
+          ontoggleauto={toggleAuto}
+          ontoggleskip={toggleSkip}
+          onupdate={updatePlayerSettings}
+          ontogglefullscreen={toggleFullscreen}
+          onpanelchange={(open) => (playerPanelOpen = open)}
+        />
+      </div>
+      <div class="runtime-control-group save-controls" role="group" aria-label="セーブと履歴">
+        <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Save</button>
+        <button type="button" onclick={quickLoad} disabled={!rootPath || saveBusy || runtimeOrigin.type === "scene" || stageProcessing || frame?.type === "stage"}>Load</button>
+        <button type="button" onclick={() => void openRuntimeLibrary("save")} disabled={!rootPath || saveBusy || stageProcessing || frame?.type === "stage"}>Slots</button>
+        <button type="button" onclick={() => void openRuntimeLibrary("backlog")}>Backlog</button>
+      </div>
+      <div class="runtime-control-group reset-controls" role="group" aria-label="初期化">
+        <button type="button" onclick={resetRuntime} disabled={!runtimeState}>Reset</button>
+      </div>
     </div>
   </div>
 
@@ -1244,8 +1256,8 @@
 <style>
   .preview-panel { min-width: 0; background: #111219; padding-bottom: 18px; }
   .preview-heading { background: var(--panel); }
-  .preview-tools { display: flex; align-items: center; gap: 10px; color: #777a89; font-size: 9px; }
-  .runtime-pill { padding: 4px 7px; border: 1px solid var(--line); border-radius: 99px; color: #727583; font-size: 7px; letter-spacing: .12em; }
+  .preview-tools { display: flex; align-items: center; gap: 10px; color: var(--text-subtle); font-size: 11px; }
+  .runtime-pill { padding: 4px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--text-subtle); font-size: 10px; letter-spacing: .12em; }
   .runtime-pill.running { color: #a9e1c4; border-color: rgba(105,210,157,.28); background: rgba(76,163,119,.08); }
   audio { display: none; }
   .preview-frame { margin: 22px 26px 0; border: 1px solid rgba(255,255,255,.11); border-radius: 11px; overflow: hidden; background: #0b0c11; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
@@ -1277,39 +1289,45 @@
   .portrait-left { left: 1%; }
   .portrait-center { left: 50%; transform: translateX(-50%); }
   .portrait-right { right: 1%; }
-  .scene-label { position: absolute; z-index: 3; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
+  .scene-label { position: absolute; z-index: 3; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 10px; letter-spacing: .08em; }
   .novel-box { position: absolute; z-index: 3; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
   .novel-box strong { display: block; color: #d8ccff; font-size: 12px; margin-bottom: 5px; }
   .novel-box p { margin: 0; color: #f1edf2; font-size: 12px; line-height: 1.8; }
-  .continue-mark { position: absolute; right: 16px; bottom: 13px; color: #c1b5ff; font-size: 8px; }
+  .continue-mark { position: absolute; right: 16px; bottom: 13px; color: #c1b5ff; font-size: 10px; }
   .choice-box { position: absolute; z-index: 3; left: 12%; right: 12%; bottom: 24px; display: grid; gap: 7px; padding: 14px; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; background: rgba(20,18,29,.89); backdrop-filter: blur(13px); }
   .choice-box > strong { margin-bottom: 2px; color: #d7d1ed; font-size: 10px; }
-  .choice-box button { display: flex; justify-content: space-between; padding: 9px 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 7px; color: #eceaf3; background: rgba(255,255,255,.04); cursor: pointer; font-size: 10px; }
+  .choice-box button { min-height: 36px; display: flex; justify-content: space-between; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; color: #eceaf3; background: rgba(255,255,255,.05); cursor: pointer; font-size: 11px; }
   .choice-box button:hover { border-color: rgba(141,124,255,.55); background: rgba(124,106,226,.16); }
-  .choice-box p { margin: 3px 0; color: #d39b9b; font-size: 9px; }
+  .choice-box p { margin: 3px 0; color: #d39b9b; font-size: 11px; }
   .ending-card, .ready-card, .empty-stage-message { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; align-content: center; text-align: center; background: rgba(17,14,25,.34); }
-  .ending-card > span { color: #bab1e8; font-size: 8px; letter-spacing: .35em; }
+  .ending-card > span { color: #bab1e8; font-size: 10px; letter-spacing: .35em; }
   .ending-card strong { margin: 7px 0 15px; font-size: 18px; }
-  .ending-card button, .ready-card button { min-height: 32px; padding: 0 13px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; color: white; background: rgba(124,106,226,.72); cursor: pointer; font-size: 9px; }
+  .ending-card button, .ready-card button { min-height: 36px; padding: 0 14px; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; color: white; background: rgba(124,106,226,.78); cursor: pointer; font-size: 12px; }
   .ready-card > span, .empty-stage-message > span { width: 43px; height: 43px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 13px; color: #b8adff; background: rgba(123,104,226,.18); }
   .ready-card strong, .empty-stage-message strong { font-size: 13px; }
-  .ready-card p, .empty-stage-message p { margin: 6px 0 13px; color: #aaa5b1; font-size: 9px; }
-  .preview-controls { min-height: 45px; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: #8c8f9d; font-size: 8px; }
-  .preview-controls > button { min-height: 25px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; color: #9993bd; background: #171820; cursor: pointer; font-size: 8px; }
-  .preview-controls > button:disabled { opacity: .35; }
-  .preview-controls .play-button { width: 25px; padding: 0; border: 0; color: #dcd7ff; background: rgba(129,111,229,.2); }
-  .control-spacer { flex: 1; }
+  .ready-card p, .empty-stage-message p { margin: 6px 0 13px; color: #aaa5b1; font-size: 11px; }
+  .preview-controls { min-height: 52px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; padding: 7px 12px; color: var(--text-muted); font-size: 10px; }
+  .runtime-control-group { min-width: 0; display: flex; align-items: center; gap: 4px; }
+  .runtime-control-group > button { min-height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: #b8b0e1; background: #171820; cursor: pointer; font-size: 10px; }
+  .runtime-control-group > button:disabled { opacity: .42; cursor: not-allowed; }
+  .progress-controls { flex: 1 1 160px; }
+  .runtime-message { min-width: 0; line-height: 1.4; }
+  .playback-controls,
+  .save-controls,
+  .reset-controls { flex: 0 0 auto; }
+  .reset-controls { padding-left: 8px; border-left: 1px solid var(--line); }
+  .preview-controls .play-button { width: 36px; padding: 0; border: 0; color: #e4dfff; background: rgba(129,111,229,.24); }
   .runtime-inspector { display: grid; grid-template-columns: 1fr 190px; gap: 10px; margin: 13px 26px 0; }
   .project-summary { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
   .project-summary div { display: flex; align-items: baseline; gap: 5px; padding: 9px; background: #16171f; border-right: 1px solid var(--line); }
   .project-summary div:last-child { border-right: 0; }
   .project-summary strong { font-size: 13px; }
-  .project-summary span { color: #777a89; font-size: 7px; text-transform: uppercase; }
+  .project-summary span { color: var(--text-subtle); font-size: 10px; text-transform: uppercase; }
   .variable-monitor { max-height: 75px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #16171f; }
-  .variable-monitor > span { display: block; margin-bottom: 5px; color: #656876; font-size: 7px; letter-spacing: .12em; }
-  .variable-monitor div { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 8px; }
+  .variable-monitor > span { display: block; margin-bottom: 5px; color: var(--text-subtle); font-size: 10px; letter-spacing: .12em; }
+  .variable-monitor div { display: flex; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 10px; }
   .variable-monitor code { color: #ada3e7; }
-  .variable-monitor p { margin: 3px 0 0; color: #696c79; font-size: 7px; }
+  .variable-monitor p { margin: 3px 0 0; color: var(--text-subtle); font-size: 10px; }
   @media (max-width: 620px) {
     .preview-frame, .runtime-inspector { margin-left: 14px; margin-right: 14px; }
     .stage { min-height: 300px; }

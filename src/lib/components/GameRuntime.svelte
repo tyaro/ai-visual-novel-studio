@@ -1327,12 +1327,12 @@
   }
   .title-card button:hover, .ending-panel button:hover { background: rgba(105, 86, 170, .68); }
   .title-card button.subtle {
-    height: 34px;
+    height: 36px;
     margin-top: 4px;
     border: 0;
     color: rgba(255,255,255,.65);
     background: transparent;
-    font-size: 9px;
+    font-size: 11px;
   }
   .dialogue-panel {
     position: absolute;
@@ -1397,7 +1397,7 @@
     right: 28px;
     bottom: 20px;
     color: #b9acff;
-    font-size: 9px;
+    font-size: 11px;
     animation: blink 1.1s ease-in-out infinite;
   }
   .choice-panel {
@@ -1442,7 +1442,7 @@
     gap: 15px;
     pointer-events: none;
     color: rgba(255,255,255,.42);
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: .09em;
   }
   .game-footer p {
@@ -1470,10 +1470,10 @@
     box-shadow: -20px 0 60px rgba(0,0,0,.27);
   }
   .game-menu header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
-  .game-menu header span { color: #8b849b; font-size: 9px; font-weight: 700; letter-spacing: .2em; }
+  .game-menu header span { color: #8b849b; font-size: 11px; font-weight: 700; letter-spacing: .2em; }
   .game-menu header button {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     border: 1px solid rgba(255,255,255,.12);
     border-radius: 50%;
     color: #aaa4b6;
@@ -1496,7 +1496,7 @@
   .game-menu > button:hover { border-color: rgba(165, 145, 255, .45); background: rgba(126, 104, 217, .12); }
   .game-menu > button:disabled { opacity: .35; }
   .game-menu > button strong { font-size: 12px; }
-  .game-menu > button span { color: #777281; font-size: 9px; }
+  .game-menu > button span { color: var(--text-subtle); font-size: 11px; }
   audio { display: none; }
   @keyframes blink { 50% { opacity: .25; transform: translateY(2px); } }
   @media (max-height: 560px) {

@@ -684,62 +684,62 @@
 <style>
   .bible-editor { min-height: 0; height: 100%; display: grid; grid-template-rows: auto 1fr; }
   .bible-toolbar { min-height: 62px; display: grid; grid-template-columns: minmax(120px, 1fr) auto minmax(100px, 1fr); align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
-  .bible-toolbar > div > span, .form-heading span { display: block; color: #777a89; font-size: 8px; font-weight: 700; letter-spacing: .15em; }
+  .bible-toolbar > div > span, .form-heading span { display: block; color: var(--text-subtle); font-size: 10px; font-weight: 700; letter-spacing: .15em; }
   .bible-toolbar > div > strong { display: block; margin-top: 3px; font-size: 11px; }
   .bible-toolbar nav { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: #101118; }
-  .bible-toolbar nav button { padding: 6px 10px; border: 0; border-radius: 6px; color: #777b89; background: transparent; cursor: pointer; font-size: 9px; }
+  .bible-toolbar nav button { min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; color: var(--text-subtle); background: transparent; cursor: pointer; font-size: 11px; }
   .bible-toolbar nav button.active { color: #eeeefe; background: rgba(124, 106, 226, .22); }
-  .bible-toolbar nav small { margin-left: 3px; color: #9b90e4; font-size: 7px; }
-  .save-status { justify-self: end; color: #727583; font-size: 8px; }
+  .bible-toolbar nav small { margin-left: 3px; color: #9b90e4; font-size: 10px; }
+  .save-status { justify-self: end; color: var(--text-subtle); font-size: 10px; }
   .save-status.saving { color: #afa4f4; }
   .entry-layout { min-height: 0; display: grid; grid-template-columns: 230px 1fr; }
   .entry-list, .entity-list { min-height: 0; overflow: auto; border-right: 1px solid var(--line); background: #12131b; }
   .list-tools { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); background: #12131b; }
-  input, select, textarea { width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px; outline: 0; color: #ececf2; background: #101118; font: inherit; font-size: 9px; }
-  input, select { height: 34px; }
+  input, select, textarea { width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px; outline: 0; color: #ececf2; background: #101118; font: inherit; font-size: 12px; }
+  input, select { height: 36px; }
   textarea { resize: vertical; line-height: 1.55; }
   input:focus, select:focus, textarea:focus { border-color: rgba(141, 124, 255, .62); }
-  .list-tools > button, .blank button { min-height: 31px; border: 1px solid rgba(141, 124, 255, .32); border-radius: 7px; color: #d7d0ff; background: rgba(124, 106, 226, .12); cursor: pointer; font-size: 9px; }
+  .list-tools > button, .blank button { min-height: 36px; border: 1px solid rgba(141, 124, 255, .36); border-radius: 7px; color: #d7d0ff; background: rgba(124, 106, 226, .12); cursor: pointer; font-size: 11px; }
   .entry-scroll > button { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 4px 7px; padding: 11px 12px; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); text-align: left; color: inherit; background: transparent; cursor: pointer; }
   .entry-scroll > button.active { background: rgba(124,106,226,.13); }
   .entry-scroll strong { align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-  .entry-scroll small, .entry-scroll em { grid-column: 1 / -1; overflow: hidden; color: #727583; font-size: 8px; font-style: normal; line-height: 1.45; }
+  .entry-scroll small, .entry-scroll em { grid-column: 1 / -1; overflow: hidden; color: var(--text-subtle); font-size: 10px; font-style: normal; line-height: 1.45; }
   .entry-scroll em { color: #8f84cc; }
-  .category { padding: 3px 5px; border-radius: 4px; color: #d9d3f8; background: #564c7c; font-size: 7px; }
+  .category { padding: 3px 5px; border-radius: 4px; color: #d9d3f8; background: #564c7c; font-size: 10px; }
   .category-location { color: #bde6d4; background: #315f50; }
   .category-organization { color: #f0d3ad; background: #675034; }
   .category-term, .category-item { color: #b9d9f0; background: #34536b; }
   .note-layout { min-height: 0; display: grid; grid-template-columns: 190px 1fr; }
   .entity-list > button { width: 100%; display: grid; grid-template-columns: 27px 1fr auto; align-items: center; gap: 8px; padding: 11px 12px; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); text-align: left; color: inherit; background: transparent; cursor: pointer; }
   .entity-list > button.active { background: rgba(124,106,226,.13); }
-  .entity-list > button > span { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: #d7d0ff; background: #554982; font-size: 9px; }
+  .entity-list > button > span { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: #d7d0ff; background: #554982; font-size: 11px; }
   .entity-list strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-  .entity-list i { color: #76c9a7; font-size: 7px; font-style: normal; }
-  .empty-list { padding: 14px 12px; color: #707381; font-size: 9px; line-height: 1.5; }
+  .entity-list i { color: #76c9a7; font-size: 10px; font-style: normal; }
+  .empty-list { padding: 14px 12px; color: var(--text-subtle); font-size: 11px; line-height: 1.5; }
   .editor-pane { min-width: 0; overflow: auto; padding: 18px 20px; }
   .form-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
   h3 { margin: 4px 0 0; font-size: 15px; }
-  label { display: block; margin-bottom: 12px; color: #aaaeba; font-size: 9px; font-weight: 600; }
+  label { display: block; margin-bottom: 12px; color: #aaaeba; font-size: 11px; font-weight: 600; }
   label input, label select, label textarea { margin-top: 6px; }
   .two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
   .form-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 3px; }
-  .form-footer code, .form-footer small { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #696c79; font-size: 7px; }
-  button.save, button.danger { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer; font-size: 9px; font-weight: 600; }
+  .form-footer code, .form-footer small { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-subtle); font-size: 10px; }
+  button.save, button.danger { min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600; }
   button.save { flex: 0 0 auto; color: white; background: #7767df; }
   button.save:disabled { opacity: .4; }
   button.danger { color: #d99595; background: rgba(195,81,81,.08); }
   .backlinks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 3px 0 14px; padding: 10px; border: 1px solid rgba(111, 199, 163, .17); border-radius: 8px; background: rgba(56, 113, 91, .07); }
-  .backlinks span { width: 100%; color: #737e7b; font-size: 8px; }
-  .backlinks strong { padding: 4px 7px; border-radius: 5px; color: #bce5d2; background: rgba(56,113,91,.22); font-size: 8px; }
+  .backlinks span { width: 100%; color: var(--text-subtle); font-size: 10px; }
+  .backlinks strong { padding: 4px 7px; border-radius: 5px; color: #bce5d2; background: rgba(56,113,91,.22); font-size: 10px; }
   fieldset { margin: 2px 0 14px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
-  legend { padding: 0 4px; color: #aaaeba; font-size: 9px; font-weight: 600; }
+  legend { padding: 0 4px; color: #aaaeba; font-size: 11px; font-weight: 600; }
   .cast-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .cast-grid label { display: flex; align-items: center; gap: 6px; margin: 0; padding: 7px; border-radius: 6px; background: rgba(255,255,255,.025); }
-  .cast-grid input { width: 13px; height: 13px; margin: 0; }
+  .cast-grid input { width: 18px; height: 18px; margin: 0; }
   .blank { height: 100%; display: grid; place-items: center; align-content: center; text-align: center; }
   .blank > span { width: 44px; height: 44px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 12px; color: #b2a6ff; background: rgba(124,106,226,.13); }
   .blank strong { font-size: 12px; }
-  .blank p { max-width: 270px; margin: 7px 0 13px; color: #737684; font-size: 9px; line-height: 1.6; }
+  .blank p { max-width: 270px; margin: 7px 0 13px; color: var(--text-subtle); font-size: 11px; line-height: 1.6; }
   .blank button { padding: 0 12px; }
   @media (max-width: 850px) {
     .bible-toolbar { grid-template-columns: 1fr; }

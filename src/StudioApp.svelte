@@ -11,6 +11,7 @@
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
   import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
+  import ProjectCompletionNavigator from "./lib/components/ProjectCompletionNavigator.svelte";
   import ProjectInspector from "./lib/components/ProjectInspector.svelte";
   import ProjectSettingsEditor from "./lib/components/ProjectSettingsEditor.svelte";
   import ProjectSearchModal from "./lib/components/ProjectSearchModal.svelte";
@@ -19,6 +20,7 @@
   import StoryEditor from "./lib/components/StoryEditor.svelte";
   import StoryBibleEditor from "./lib/components/StoryBibleEditor.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
+  import WorkspaceViewControls from "./lib/components/WorkspaceViewControls.svelte";
   import {
     buildAiConversationContext,
     CHAT_MESSAGE_MAX_CHARS,
@@ -108,20 +110,27 @@
     type GuidedWorkflowSession,
   } from "./lib/guided/workflows";
   import {
+    assessProjectCompletion,
+    type ProjectCompletionStepId,
+  } from "./lib/guided/project-completion";
+  import {
     selectAssetFiles,
     selectBuildOutputParent,
     selectProjectFile,
     selectProjectParent,
   } from "./lib/project/dialogs";
+  import { getStudioCapabilities } from "./lib/project/capabilities";
   import { createProjectGateway, normalizeProjectError } from "./lib/project/gateway";
   import type { BuildReceipt, ProjectSession } from "./lib/project/types";
   import type {
     ProjectSearchResult,
     ProjectSearchTarget,
   } from "./lib/search/project-search";
+  import type { WorkspaceViewMode } from "./lib/workspace/layout";
 
   const gateway = createProjectGateway();
   const aiGateway = createAiGateway();
+  const studioCapabilities = getStudioCapabilities(gateway.native);
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -190,6 +199,7 @@
     sceneId: string;
   } | null = null;
   let scenePreviewRequestId = 0;
+  let runtimePreviewed = false;
   let projectSearchVisible = false;
   let activeDraftGuard: EditorDraftGuard | null = null;
   let pendingDraftTransition: {
@@ -201,6 +211,8 @@
   let selectedAssetType: AssetType | "all" = "all";
   let importType: AssetType = "background";
   let assetNameDrafts: Record<string, string> = {};
+  let workspaceViewMode: WorkspaceViewMode = "split";
+  let assetsCollapsed = false;
   let messages: ChatMessage[] = [createConversationGreeting()];
 
   const assetTypes: Array<{ id: AssetType | "all"; label: string }> = [
@@ -242,6 +254,7 @@
   $: undoHistoryEntry = editHistory.undo[editHistory.undo.length - 1] ?? null;
   $: redoHistoryEntry = editHistory.redo[editHistory.redo.length - 1] ?? null;
   $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
+  $: projectCompletion = assessProjectCompletion(project, runtimePreviewed);
   $: composerPlaceholder =
     assistantMode === "ai"
       ? "自由な相談や創作の依頼を入力してください…"
@@ -314,7 +327,7 @@
       });
       await activateSession(created);
       showNewProject = false;
-      notify("新しいプロジェクトを作成しました。", "success");
+      notify(studioCapabilities.createSuccessMessage, "success");
     } catch (error) {
       newProjectError = normalizeProjectError(error).message;
     } finally {
@@ -359,7 +372,7 @@
       project = saved.project;
       isDirty = false;
       autosaveState = "idle";
-      notify("プロジェクトを保存しました。", "success");
+      notify(studioCapabilities.saveSuccessMessage, "success");
     } catch (error) {
       notify(normalizeProjectError(error).message, "error");
     } finally {
@@ -925,6 +938,78 @@
       editorFocus = null;
       editorMode = nextMode;
     });
+  }
+
+  function openCompletionGuide(
+    workflowId: Extract<GuidedWorkflowId, "protagonist" | "openingScene">,
+  ): void {
+    requestDraftTransition(() => {
+      activeDraftGuard = null;
+      editorFocus = null;
+      editorMode = "chat";
+      beginGuidedWorkflow(workflowId);
+    });
+  }
+
+  function handleCompletionStep(stepId: ProjectCompletionStepId): void {
+    if (stepId === "settings") {
+      changeEditorMode("settings");
+      return;
+    }
+    if (stepId === "protagonist") {
+      if (
+        project.characters.some(
+          (character) => character.role === "protagonist",
+        )
+      ) {
+        changeEditorMode("characters");
+      } else {
+        openCompletionGuide("protagonist");
+      }
+      return;
+    }
+    if (stepId === "opening") {
+      const startSceneId = project.story.startSceneId;
+      if (
+        startSceneId &&
+        project.story.scenes.some((scene) => scene.id === startSceneId)
+      ) {
+        requestDraftTransition(() => {
+          activeDraftGuard = null;
+          editorFocus = { mode: "story", sceneId: startSceneId };
+          editorMode = "story";
+          editorRevision += 1;
+        });
+      } else {
+        openCompletionGuide("openingScene");
+      }
+      return;
+    }
+    if (stepId === "ending") {
+      changeEditorMode("branches");
+      return;
+    }
+    if (stepId === "preview") {
+      focusRuntimePreview();
+      return;
+    }
+    openBuildModal();
+  }
+
+  function focusRuntimePreview(): void {
+    const preview = document.querySelector<HTMLElement>(".preview-panel");
+    preview?.scrollIntoView({ behavior: "smooth", block: "start" });
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          ".preview-panel .ready-card button, .preview-panel .play-button",
+        )
+        ?.focus();
+    });
+  }
+
+  function handleRuntimeActivityChange(active: boolean): void {
+    if (runtimePreviewed !== active) runtimePreviewed = active;
   }
 
   function openProjectSearch(): void {
@@ -1544,7 +1629,7 @@
     if (autosave === "error") return "自動保存エラー";
     if (dirty) return "未保存";
     if (hasSession) return "保存済み";
-    return native ? "未保存のサンプル" : "ブラウザーデモ";
+    return native ? "未保存のサンプル" : "サンプル表示中";
   }
 
   function loadAiConfig(): AiProviderConfig {
@@ -1684,6 +1769,11 @@
       <div>
         <p class="eyebrow">AI VISUAL NOVEL STUDIO</p>
         <h1>{project.title}</h1>
+        <span
+          class:demo={studioCapabilities.surface === "browser-demo"}
+          class="surface-badge"
+          title={studioCapabilities.surfaceDescription}
+        >{studioCapabilities.surfaceLabel}</span>
         {#if session}<span class="project-path" title={session.rootPath}>{session.rootPath}</span>{/if}
       </div>
     </div>
@@ -1726,7 +1816,13 @@
         type="button"
         onclick={openBuildModal}
         disabled={busyAction !== null || buildBusy}
-      >Build</button>
+        aria-label={studioCapabilities.windowsBuildAvailable
+          ? "Build"
+          : "Build（デスクトップ版）"}
+        title={studioCapabilities.windowsBuildAvailable
+          ? "Windows向け作品フォルダを生成"
+          : "Windows Buildはデスクトップ版で利用できます"}
+      >Build{#if !studioCapabilities.windowsBuildAvailable}<span>Desktop</span>{/if}</button>
     </div>
   </header>
 
@@ -1739,7 +1835,18 @@
     />
   {/if}
 
-  <main class="workspace">
+  <WorkspaceViewControls
+    mode={workspaceViewMode}
+    {assetsCollapsed}
+    onmodechange={(mode) => (workspaceViewMode = mode)}
+    onassetschange={(collapsed) => (assetsCollapsed = collapsed)}
+  />
+
+  <main
+    class="workspace"
+    class:editor-focused={workspaceViewMode === "editor"}
+    class:runtime-focused={workspaceViewMode === "runtime"}
+  >
     <section class="panel creation-panel" aria-label="制作エディター">
       <nav class="studio-mode-tabs" aria-label="制作モード">
         <button class:active={editorMode === "chat"} type="button" onclick={() => changeEditorMode("chat")}><span>✦</span>制作アシスト</button>
@@ -1750,6 +1857,11 @@
         <button class:active={editorMode === "variables"} type="button" onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
         <button class:active={editorMode === "settings"} type="button" onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
       </nav>
+
+      <ProjectCompletionNavigator
+        state={projectCompletion}
+        onstep={handleCompletionStep}
+      />
 
       <div class="creation-content">
         {#if editorMode === "chat"}
@@ -1763,7 +1875,15 @@
                 {#if session && messages.length > 1}
                   <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={chatHistoryBusy || aiBusy}>会話をリセット</button>
                 {/if}
-                <button class="round-button" type="button" onclick={openAiSettings} aria-label="AI Provider設定">⚙</button>
+                <button
+                  class="round-button"
+                  type="button"
+                  onclick={openAiSettings}
+                  aria-label="AI Provider設定"
+                  title={aiGateway.native
+                    ? "AI Provider設定"
+                    : "ブラウザーデモは外部AIへ接続せずDemo Providerを使用します"}
+                >⚙</button>
               </div>
             </div>
 
@@ -1990,14 +2110,23 @@
       {thumbnails}
       {scenePreviewRequest}
       onnotify={notify}
+      onactivitychange={handleRuntimeActivityChange}
     />
   </main>
 
-  <section class="assets-panel" aria-label="アセット">
+  <section
+    id="assets-library"
+    class="assets-panel"
+    class:collapsed={assetsCollapsed}
+    aria-label="アセット"
+  >
     <div class="assets-heading">
       <div>
         <p class="section-kicker">PROJECT LIBRARY</p>
-        <h2>Assets</h2>
+        <div class="assets-title-line">
+          <h2>Assets</h2>
+          <span>{project.assets.length}件</span>
+        </div>
       </div>
       <nav class="asset-tabs" aria-label="アセット種別">
         {#each assetTypes as type}
@@ -2005,10 +2134,24 @@
         {/each}
       </nav>
       <div class="import-controls">
+        {#if !studioCapabilities.assetImportAvailable}
+          <span
+            class="desktop-only-note"
+            title="OSファイルからのAsset Importはデスクトップ版で利用できます"
+          >Desktop</span>
+        {/if}
         <select bind:value={importType} aria-label="取り込むアセット種別" disabled={busyAction === "import"}>
           {#each importTypes as type}<option value={type.id}>{type.label}</option>{/each}
         </select>
-        <button class="button import-button" type="button" onclick={importAssets} disabled={busyAction === "import"}>
+        <button
+          class="button import-button"
+          type="button"
+          onclick={importAssets}
+          disabled={busyAction === "import"}
+          title={studioCapabilities.assetImportAvailable
+            ? "OSファイルからAssetを取り込む"
+            : "Asset Importはデスクトップ版で利用できます"}
+        >
           {busyAction === "import" ? "取込中…" : "＋ Import"}
         </button>
       </div>
@@ -2033,8 +2176,6 @@
                   value={assetNameDrafts[asset.id] ?? asset.name}
                   oninput={(event) =>
                     setAssetNameDraft(asset.id, event.currentTarget.value)}
-                  onchange={(event) =>
-                    renameAsset(asset, event.currentTarget.value)}
                   aria-label={`${asset.name}の表示名`}
                 />
                 <button
@@ -2068,7 +2209,14 @@
       {:else}
         <div class="empty-assets">この種類のアセットはまだありません。</div>
       {/each}
-      <button class="add-asset-card" type="button" onclick={importAssets}><span>＋</span>アセットを追加</button>
+      <button
+        class="add-asset-card"
+        type="button"
+        onclick={importAssets}
+        title={studioCapabilities.assetImportAvailable
+          ? "Assetを追加"
+          : "Asset Importはデスクトップ版で利用できます"}
+      ><span>＋</span>アセットを追加{#if !studioCapabilities.assetImportAvailable}<small>Desktop</small>{/if}</button>
     </div>
   </section>
 </div>

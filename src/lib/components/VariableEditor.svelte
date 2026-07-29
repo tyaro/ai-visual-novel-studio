@@ -215,36 +215,36 @@
 <style>
   .variable-editor { min-height: 0; height: 100%; display: grid; grid-template-rows: auto 1fr; }
   .variable-toolbar { min-height: 62px; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  .variable-toolbar span, .form-heading span { display: block; color: #777a89; font-size: 8px; font-weight: 700; letter-spacing: .15em; }
+  .variable-toolbar span, .form-heading span { display: block; color: var(--text-subtle); font-size: 10px; font-weight: 700; letter-spacing: .15em; }
   .variable-toolbar strong { display: block; margin-top: 3px; font-size: 11px; }
-  .variable-toolbar > button { min-height: 30px; padding: 0 10px; border: 1px solid rgba(141,124,255,.3); border-radius: 8px; color: #d1caff; background: rgba(124,106,226,.11); cursor: pointer; font-size: 9px; }
+  .variable-toolbar > button { min-height: 36px; padding: 0 11px; border: 1px solid rgba(141,124,255,.35); border-radius: 8px; color: #d1caff; background: rgba(124,106,226,.11); cursor: pointer; font-size: 11px; }
   .variable-grid { min-height: 0; display: grid; grid-template-columns: 190px 1fr; }
   aside { overflow: auto; border-right: 1px solid var(--line); background: #12131b; }
   aside > button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 11px 12px; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); text-align: left; background: transparent; cursor: pointer; }
   aside > button.active { background: rgba(124,106,226,.13); }
-  aside > button > span:first-child { flex: 0 0 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: #d6cffb; background: #594c8d; font-size: 9px; font-weight: 700; }
+  aside > button > span:first-child { flex: 0 0 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: #d6cffb; background: #594c8d; font-size: 11px; font-weight: 700; }
   aside > button > span.type-number { color: #bce5d2; background: #315f50; }
   aside > button > span.type-string { color: #f0d3ad; background: #675034; }
   aside strong, aside small { display: block; max-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   aside strong { font-size: 10px; }
-  aside small { margin-top: 3px; color: #676a78; font-size: 7px; }
-  aside p { padding: 15px 12px; color: #676a78; font-size: 9px; }
+  aside small { margin-top: 3px; color: var(--text-subtle); font-size: 10px; }
+  aside p { padding: 15px 12px; color: var(--text-subtle); font-size: 11px; }
   section { min-width: 0; overflow: auto; padding: 18px 20px; }
   .form-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; }
   h3 { margin: 4px 0 0; font-size: 16px; }
-  label { display: block; margin-bottom: 13px; color: #aaaeba; font-size: 9px; font-weight: 600; }
-  input, select, textarea { width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; outline: 0; color: #ececf2; background: #111219; font: inherit; font-size: 10px; }
+  label { display: block; margin-bottom: 13px; color: #aaaeba; font-size: 11px; font-weight: 600; }
+  input, select, textarea { width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; outline: 0; color: #ececf2; background: #111219; font: inherit; font-size: 12px; }
   input, select { height: 37px; }
   textarea { resize: vertical; line-height: 1.6; }
   input:focus, select:focus, textarea:focus { border-color: rgba(141,124,255,.6); }
   .footer { display: flex; align-items: center; justify-content: space-between; }
-  code { max-width: 170px; overflow: hidden; text-overflow: ellipsis; color: #646775; font-size: 7px; }
-  button.save, button.danger { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer; font-size: 9px; font-weight: 600; }
+  code { max-width: 170px; overflow: hidden; text-overflow: ellipsis; color: var(--text-subtle); font-size: 10px; }
+  button.save, button.danger { min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600; }
   button.save { color: white; background: #7767df; }
   button.save:disabled { opacity: .4; }
   button.danger { color: #d99595; background: rgba(195,81,81,.08); }
   .blank { height: 100%; display: grid; place-items: center; align-content: center; text-align: center; }
   .blank > span { width: 42px; height: 42px; display: grid; place-items: center; margin-bottom: 11px; border-radius: 12px; color: #a99cff; background: rgba(124,106,226,.13); }
   .blank strong { font-size: 12px; }
-  .blank p { max-width: 240px; margin: 6px 0 0; color: #737684; font-size: 9px; line-height: 1.6; }
+  .blank p { max-width: 240px; margin: 6px 0 0; color: var(--text-subtle); font-size: 11px; line-height: 1.6; }
 </style>

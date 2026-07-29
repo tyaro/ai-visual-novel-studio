@@ -2,7 +2,7 @@
 
 AIとの対話だけでビジュアルノベルを制作し、Windows向けに配布するためのコードレス制作環境です。
 
-M0〜M11、M12A、M12Bまで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、AND / OR複合条件と条件分岐Nodeを含むRuntimeプレビュー、分岐マップとEnding経路検査、複数セーブ、全文Backlog、Auto、既読Skip、音量・全画面設定、OpenAI / Ollamaによる確認可能な変更提案、外部AIなしで進められる固定制作ガイド、検査ゲート付きWindows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
+M0〜M13まで実装済みです。Svelte製のエディター、Tauri v2デスクトップランタイム、Project Model、Project Command境界に加え、通常フォルダとしての作品管理、キャラクター・シーン・変数編集、世界観・人物・シーンを整理する設定資料庫、AND / OR複合条件と条件分岐Nodeを含むRuntimeプレビュー、分岐マップとEnding経路検査、複数セーブ、全文Backlog、Auto、既読Skip、背景・BGM・SE・複数立ち絵・フェード・待機の演出、OpenAI / Ollamaによる選択的コンテキスト付き変更提案、Node単位差分、外部AIなしで進められる固定制作ガイド、検査ゲート付きWindows向け`Game.exe`書き出し、NSISインストーラー生成と完全性検証を含みます。
 
 ## できること
 
@@ -22,9 +22,12 @@ M0〜M11、M12A、M12Bまで実装済みです。Svelte製のエディター、T
 - 既読のナレーションと台詞をScene名・話者名付きの全文Backlogで確認する
 - Autoと既読Skipで本文を進め、明示設定時だけ未読Skipを許可する
 - BGM、Voice、SE音量、Auto待ち時間、全画面を端末別に設定する
+- 背景・BGM・SE、複数立ち絵、立ち位置、表情、フェード、待機をStage Nodeで演出する
+- Runtime Save version 2で背景・BGM・複数立ち絵の演出状態を復元する
 - タイトル、説明、画面サイズ、テキスト速度、ウィンドウタイトルを一括編集する
 - OpenAI Responses APIまたはローカルOllamaから構造化Project Command案を生成する
-- AI変更をEntity単位の差分で確認し、明示適用または破棄する
+- AIへ送るScene、Character、設定資料を明示選択し、秘密や伏線の送信前に確認する
+- AI変更をEntity・Node単位の差分で確認し、明示適用または破棄する
 - 適用したAI変更をUndoする
 - 設定矛盾、到達不能シーン、不足アセット、未使用変数を検査する
 - Runtimeと同じ遷移規則でシーン分岐、循環、明示／暗黙Endingと代表経路を確認する
@@ -132,6 +135,7 @@ my-novel/
 
 ## 設計
 
+- [ドキュメント運用と正本](docs/README.md)
 - [プロダクト設計 v0.1](docs/design/00-product-design-v0.1.md)
 - [ドメインモデルとAI Command設計 v0.1](docs/design/01-domain-and-command-design-v0.1.md)
 - [ローカルプロジェクト・ストレージ設計 v0.1](docs/design/02-local-project-storage-v0.1.md)
@@ -145,5 +149,6 @@ my-novel/
 - [M12 分岐品質設計 v0.1](docs/design/13-branch-quality-v0.1.md)
 - [M12B Runtime操作性設計 v0.1](docs/design/14-runtime-usability-v0.1.md)
 - [機能面強化計画 v0.2](docs/plans/feature-enhancement-plan-v0.2.md)
+- [製品品質改善計画 v0.1](docs/plans/product-improvement-plan-v0.1.md)
 - [Windowsエディターのリリース手順](docs/releases/windows.md)
-- [MVPロードマップ](docs/roadmap.md)
+- [開発ロードマップ](docs/roadmap.md)

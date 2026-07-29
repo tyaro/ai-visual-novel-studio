@@ -83,7 +83,7 @@
   .eyebrow {
     margin: 0 0 5px;
     color: #a58d6d;
-    font-size: 8px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: .17em;
   }
@@ -94,7 +94,7 @@
   #draft-guard-description {
     margin: 11px 0 0;
     color: #9b9eaa;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.7;
   }
   .draft-guard-error {
@@ -103,7 +103,7 @@
     border-radius: 8px;
     color: #e8b0b0;
     background: rgba(173, 65, 65, .12);
-    font-size: 9px;
+    font-size: 11px;
     line-height: 1.55;
   }
   .draft-guard-actions {
@@ -113,19 +113,19 @@
     margin-top: 24px;
   }
   button {
-    min-height: 34px;
+    min-height: 36px;
     padding: 0 13px;
     border: 1px solid var(--line);
     border-radius: 8px;
     color: #b8bbc6;
     background: #20212b;
     cursor: pointer;
-    font-size: 9px;
+    font-size: 12px;
     font-weight: 600;
   }
   button:disabled {
     opacity: .42;
-    cursor: default;
+    cursor: not-allowed;
   }
   button.stay {
     margin-right: auto;

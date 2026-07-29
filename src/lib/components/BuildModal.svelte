@@ -131,29 +131,29 @@
 <style>
   .build-modal { width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; }
   .modal-icon.complete { color: #b9eccf; background: rgba(78, 185, 129, .14); }
-  .build-kicker { margin: 0 0 6px; color: #8176c3; font-size: 7px; font-weight: 700; letter-spacing: .18em; }
+  .build-kicker { margin: 0 0 6px; color: #8176c3; font-size: 10px; font-weight: 700; letter-spacing: .18em; }
   .build-checks { display: grid; gap: 8px; margin: 21px 0 0; padding: 0; list-style: none; }
-  .build-checks li { display: flex; gap: 9px; color: #9699a7; font-size: 9px; }
+  .build-checks li { display: flex; gap: 9px; color: #9699a7; font-size: 11px; }
   .build-checks span { color: #80d3a7; }
   .build-gate { display: grid; gap: 8px; margin-top: 16px; padding: 11px; border: 1px solid rgba(93,197,143,.16); border-radius: 9px; color: #9ddfbd; background: rgba(63,155,108,.08); }
   .build-gate.blocked { color: #e5a2a3; border-color: rgba(205,75,81,.2); background: rgba(205,75,81,.07); }
   .build-gate.warning { color: #e4be88; border-color: rgba(210,147,57,.2); background: rgba(210,147,57,.07); }
-  .build-gate strong { font-size: 9px; }
+  .build-gate strong { font-size: 11px; }
   .build-gate ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
   .build-gate li { display: grid; gap: 2px; }
-  .build-gate li b { color: #c7c8d1; font-size: 8px; }
-  .build-gate li span { color: #898c99; font-size: 7px; line-height: 1.4; }
-  .build-gate > button, .build-gate > div > button { justify-self: start; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; color: #a6a8b4; background: rgba(255,255,255,.03); cursor: pointer; font-size: 7px; }
+  .build-gate li b { color: #c7c8d1; font-size: 10px; }
+  .build-gate li span { color: #898c99; font-size: 10px; line-height: 1.4; }
+  .build-gate > button, .build-gate > div > button { min-height: 36px; justify-self: start; padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--text-secondary); background: rgba(255,255,255,.04); cursor: pointer; font-size: 11px; }
   .build-gate > div { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
-  .build-gate label { display: flex; align-items: center; gap: 5px; color: #c9aa7c; font-size: 8px; cursor: pointer; }
-  .build-gate input { margin: 0; }
-  .build-progress { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 11px 13px; border-radius: 8px; color: #b7b1db; background: rgba(125, 105, 225, .1); font-size: 9px; }
+  .build-gate label { display: flex; align-items: center; gap: 5px; color: #c9aa7c; font-size: 10px; cursor: pointer; }
+  .build-gate input { width: 18px; height: 18px; margin: 0; }
+  .build-progress { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 11px 13px; border-radius: 8px; color: #b7b1db; background: rgba(125, 105, 225, .1); font-size: 11px; }
   .build-progress i { width: 9px; height: 9px; border: 1px solid rgba(184, 172, 255, .3); border-top-color: #b8acff; border-radius: 50%; animation: spin .8s linear infinite; }
   .build-result { padding: 15px; border: 1px solid rgba(94, 199, 145, .18); border-radius: 10px; background: rgba(37, 76, 58, .13); }
-  .build-result > span { color: #6f9a83; font-size: 7px; font-weight: 700; letter-spacing: .16em; }
+  .build-result > span { color: #6f9a83; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
   .build-result > strong { display: block; margin: 6px 0 14px; color: #c8ddd2; font-size: 10px; font-weight: 500; overflow-wrap: anywhere; }
   .build-result > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
-  .build-result p { display: grid; gap: 2px; margin: 0; color: #727f78; font-size: 7px; }
+  .build-result p { display: grid; gap: 2px; margin: 0; color: #727f78; font-size: 10px; }
   .build-result b { color: #d4dfd9; font-size: 12px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>

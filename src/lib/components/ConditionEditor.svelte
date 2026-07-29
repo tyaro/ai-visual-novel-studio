@@ -145,13 +145,13 @@
 <style>
   .condition-editor { display: grid; gap: 8px; padding: 9px; border: 1px solid rgba(124,106,226,.18); border-radius: 8px; background: rgba(124,106,226,.05); }
   .condition-heading { display: grid; gap: 7px; }
-  .condition-heading label { display: grid; flex: 1; gap: 4px; color: #8b8e9c; font-size: 7px; font-weight: 600; }
-  .condition-heading select { width: 100%; height: 31px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; color: #d8d8e0; background: #101118; font: inherit; font-size: 8px; }
+  .condition-heading label { display: grid; flex: 1; gap: 4px; color: var(--text-muted); font-size: 11px; font-weight: 600; }
+  .condition-heading select { width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: #e5e5ec; background: #101118; font: inherit; font-size: 12px; }
   .condition-list { display: grid; gap: 7px; }
   .condition-item { min-width: 0; display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid rgba(124,106,226,.13); }
-  .condition-item-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #7770ae; font-size: 8px; }
-  button { min-height: 27px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; color: #aaa6c3; background: #1c1d27; cursor: pointer; font-size: 8px; }
-  button:disabled { opacity: .4; cursor: default; }
-  .condition-item-heading button { width: 25px; min-height: 25px; padding: 0; color: #ca8f8f; }
+  .condition-item-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #7770ae; font-size: 10px; }
+  button { min-height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: #c5c0d8; background: #1c1d27; cursor: pointer; font-size: 11px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .condition-item-heading button { width: 36px; min-height: 36px; padding: 0; color: #dc9d9d; }
   .add-condition, .make-group { justify-self: start; }
 </style>

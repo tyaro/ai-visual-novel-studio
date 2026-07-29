@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { getStudioCapabilities } from "../project/capabilities";
+
   export let visible = false;
   export let title = "";
   export let parentPath = "";
@@ -8,6 +10,8 @@
   export let onclose: () => void;
   export let onchoose: () => void;
   export let oncreate: () => void;
+
+  $: capabilities = getStudioCapabilities(native);
 
   function handleKeydown(event: KeyboardEvent): void {
     if (!visible) return;
@@ -24,12 +28,12 @@
       <div class="modal-icon" aria-hidden="true">✦</div>
       <p class="section-kicker">NEW PROJECT</p>
       <h2 id="new-project-title">新しい物語をはじめる</h2>
-      <p class="modal-description">作品名と保存先を決めます。Project JSONとアセットは通常のフォルダとして保存されます。</p>
+      <p class="modal-description">{capabilities.newProjectDescription}</p>
 
       <label class="field-label" for="project-title">作品名</label>
       <input id="project-title" class="text-field" bind:value={title} placeholder="例：夏空メモリーズ" autocomplete="off" />
 
-      <label class="field-label" for="project-parent">保存先</label>
+      <label class="field-label" for="project-parent">{capabilities.projectStorageLabel}</label>
       <div class="path-field">
         <input id="project-parent" class="text-field" bind:value={parentPath} readonly placeholder="保存先フォルダを選択" />
         <button type="button" onclick={onchoose} disabled={busy}>{native ? "選択" : "デモ"}</button>
@@ -37,6 +41,7 @@
       {#if parentPath}
         <p class="folder-preview">作成先: {parentPath}<span>/</span>{title.trim() || "作品名"}</p>
       {/if}
+      <p class:demo={!native} class="storage-notice">{capabilities.storageNotice}</p>
       {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
       <div class="modal-actions">
