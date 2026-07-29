@@ -262,10 +262,10 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
   - [x] E4a: request世代、履歴確定点、Apply境界、停止条件を詳細設計する。
   - [x] E4b: Assistant Lifecycle Coordinatorと単体テストを実装する。
   - [x] E4c: StudioAppへ統合し、利用者フローを回帰検証する。
-- [ ] M14D-1E5: 利用者フローと保存時Runtime continuityを統合検証する。
+- [x] M14D-1E5: 利用者フローと保存時Runtime continuityを統合検証する。
   - [x] E5a: 取扱説明書の構成、capture契約、撮影シナリオを設計する。
-  - [ ] E5b: Browser Demoで利用者フローを再実行し、説明用captureを取得する。
-  - [ ] E5c: 取扱説明書と統合検証記録を作成する。
+  - [x] E5b: Browser Demoで利用者フローを再実行し、説明用captureを取得する。
+  - [x] E5c: 取扱説明書と統合検証記録を作成する。
 
 分割候補:
 

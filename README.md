@@ -42,6 +42,10 @@ M0〜M13まで実装済みです。Svelte製のエディター、Tauri v2デス�
 - 配布版Runtimeの複数セーブをOSのアプリデータ領域へ作品別に保存する
 - Player Settingsと作品別の既読台帳をProject外のOSアプリデータ領域へ保存する
 
+## 取扱説明書
+
+新規Projectの作成、制作ガイド／AI相談、変更案の確認、Runtimeプレビュー、保存までの基本操作は[AI Visual Novel Studio 取扱説明書](docs/user-guide/README.md)を参照してください。
+
 ## 必要な環境
 
 - Node.js 22以降
@@ -135,6 +139,7 @@ my-novel/
 
 ## 設計
 
+- [AI Visual Novel Studio 取扱説明書](docs/user-guide/README.md)
 - [ドキュメント運用と正本](docs/README.md)
 - [プロダクト設計 v0.1](docs/design/00-product-design-v0.1.md)
 - [ドメインモデルとAI Command設計 v0.1](docs/design/01-domain-and-command-design-v0.1.md)
