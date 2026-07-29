@@ -214,14 +214,58 @@ refactor: centralize assistant session state
 対象:
 
 - `components/AssistantWorkspace.svelte`
+- `assistant/assistant-workspace.ts`
 - `StudioApp.svelte`の制作アシストmarkup
 
 実施:
 
 - mode switch、messages、fallback、proposal card、suggestions、composerをComponentへ移す。
 - Project、Story Bibleはread-only propsとして渡す。
-- 操作はcallbackとして親／Coordinatorへ返す。
+- Assistant Session Coordinatorはstore propとして渡し、Componentがdraftとcontext selectionの表示入力だけを更新する。
+- Gateway、Project transition、notification、confirmationを伴う操作は`AssistantWorkspaceActions` callbackとして親へ返す。
 - Inspectorの開閉とProject inspectionは親に残す。
+
+Component props:
+
+```ts
+project: Project;
+bible: StudioStoryBible;
+assistant: AssistantSessionCoordinator;
+hasProjectSession: boolean;
+aiNative: boolean;
+providerLabel: string;
+inspectorVisible: boolean;
+inspectionFindings: ProjectFinding[];
+actions: AssistantWorkspaceActions;
+```
+
+Action contract:
+
+```ts
+interface AssistantWorkspaceActions {
+  resetConversation(): void | Promise<void>;
+  openSettings(): void;
+  setMode(mode: AssistantMode): void;
+  retryFailedRequest(): void | Promise<void>;
+  continueOffline(): void;
+  dismissFailure(): void;
+  applyProposal(): void;
+  discardProposal(): void;
+  beginRecommendedWorkflow(): void;
+  beginWorkflow(workflowId: GuidedWorkflowId): void;
+  openInspector(): void;
+  closeInspector(): void;
+  refreshInspector(): void;
+  sendMessage(): void | Promise<void>;
+}
+```
+
+Componentは禁止:
+
+- Project GatewayまたはAI Gatewayのimport
+- `applyProjectCommand`、`applyProjectTransition`のimport
+- Project、Story Bible objectの直接変更
+- notification、confirmation、履歴永続化
 
 テスト・実画面:
 

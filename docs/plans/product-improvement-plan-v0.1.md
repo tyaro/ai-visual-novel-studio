@@ -256,7 +256,7 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
 - [x] M14D-1D: 制作モード型、表示定義、tab markupをComponent／純粋定義へ分離する。
 - [x] M14D-1E0: AI制作アシスト分離の不変条件、段階、検査、停止条件を設計する。
 - [x] M14D-1E1: AI制作アシストの個別stateをAssistant Session Coordinatorへ集約する。
-- [ ] M14D-1E2: 制作アシスト画面を表示Componentへ分離する。
+- [x] M14D-1E2: 制作アシスト画面を表示Componentへ分離する。
 - [ ] M14D-1E3: 会話履歴のload／ordered save／resetをCoordinatorへ分離する。
 - [ ] M14D-1E4: 固定ガイド、AI要求、提案、fallback lifecycleをCoordinatorへ分離する。
 - [ ] M14D-1E5: 利用者フローと保存時Runtime continuityを統合検証する。

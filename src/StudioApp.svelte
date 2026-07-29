@@ -1,11 +1,8 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
-  import AiFallbackCard from "./lib/components/AiFallbackCard.svelte";
-  import AiProposalCard from "./lib/components/AiProposalCard.svelte";
-  import AiProjectFocusPicker from "./lib/components/AiProjectFocusPicker.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
-  import AiStoryBibleContextPicker from "./lib/components/AiStoryBibleContextPicker.svelte";
+  import AssistantWorkspace from "./lib/components/AssistantWorkspace.svelte";
   import AssetLibrary from "./lib/components/AssetLibrary.svelte";
   import BranchExplorer from "./lib/components/BranchExplorer.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
@@ -13,7 +10,6 @@
   import DraftGuardModal from "./lib/components/DraftGuardModal.svelte";
   import NewProjectModal from "./lib/components/NewProjectModal.svelte";
   import ProjectCompletionNavigator from "./lib/components/ProjectCompletionNavigator.svelte";
-  import ProjectInspector from "./lib/components/ProjectInspector.svelte";
   import ProjectSettingsEditor from "./lib/components/ProjectSettingsEditor.svelte";
   import ProjectSearchModal from "./lib/components/ProjectSearchModal.svelte";
   import RecoveryBanner from "./lib/components/RecoveryBanner.svelte";
@@ -26,7 +22,6 @@
   import WorkspaceViewControls from "./lib/components/WorkspaceViewControls.svelte";
   import {
     buildAiConversationContext,
-    CHAT_MESSAGE_MAX_CHARS,
     createChatMessage,
     createConversationGreeting,
     trimChatHistory,
@@ -57,6 +52,7 @@
     type GenerateAiProposalRequest,
   } from "./lib/ai/types";
   import { createAssistantSessionCoordinator } from "./lib/assistant/assistant-session";
+  import type { AssistantWorkspaceActions } from "./lib/assistant/assistant-workspace";
   import {
     applyStoryBibleCommand,
     createEmptyStoryBible,
@@ -188,6 +184,23 @@
   let workspaceViewMode: WorkspaceViewMode = "split";
   let assetsCollapsed = false;
 
+  const assistantWorkspaceActions: AssistantWorkspaceActions = {
+    resetConversation,
+    openSettings: openAiSettings,
+    setMode: setAssistantMode,
+    retryFailedRequest: retryFailedAiRequest,
+    continueOffline: continueWithOfflineFallback,
+    dismissFailure: dismissAiFailure,
+    applyProposal: applyPendingProposal,
+    discardProposal: discardPendingProposal,
+    beginRecommendedWorkflow,
+    beginWorkflow: beginGuidedWorkflow,
+    openInspector,
+    closeInspector: () => (inspectorVisible = false),
+    refreshInspector,
+    sendMessage,
+  };
+
   $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
   $: buildReadiness = assessBuildReadiness(project);
   $: buildWarningSignature = makeBuildWarningSignature(
@@ -201,16 +214,6 @@
   $: redoHistoryEntry = editHistory.redo[editHistory.redo.length - 1] ?? null;
   $: providerLabel = getProviderLabel(aiConfig, aiGateway.native);
   $: projectCompletion = assessProjectCompletion(project, runtimePreviewed);
-  $: composerPlaceholder =
-    $assistantSession.mode === "ai"
-      ? "自由な相談や創作の依頼を入力してください…"
-      : $assistantSession.guidedWorkflow?.prompt.placeholder ??
-        "上の固定ガイドを選んでください";
-  $: composerLabel =
-    $assistantSession.mode === "ai"
-      ? "AIへのメッセージ"
-      : $assistantSession.guidedWorkflow?.prompt.inputLabel ??
-        "固定ガイドへの回答";
 
   onMount(() => {
     if (aiGateway.native) void refreshCredentialState();
@@ -1349,13 +1352,6 @@
     return !isDirty || window.confirm("未保存の変更があります。保存せずにプロジェクトを切り替えますか？");
   }
 
-  function handleComposerKeydown(event: KeyboardEvent): void {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void sendMessage();
-    }
-  }
-
   function handleGlobalKeydown(event: KeyboardEvent): void {
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
@@ -1648,172 +1644,17 @@
 
       <div class="creation-content">
         {#if editorMode === "chat"}
-          <div class="chat-view">
-            <div class="panel-heading">
-              <div>
-                <p class="section-kicker">HYBRID CREATION</p>
-                <h2>物語をつくる</h2>
-              </div>
-              <div class="ai-heading-actions">
-                {#if session && $assistantSession.messages.length > 1}
-                  <button class="reset-chat-button" type="button" onclick={resetConversation} disabled={$assistantSession.chatHistoryBusy || $assistantSession.aiBusy}>会話をリセット</button>
-                {/if}
-                <button
-                  class="round-button"
-                  type="button"
-                  onclick={openAiSettings}
-                  aria-label="AI Provider設定"
-                  title={aiGateway.native
-                    ? "AI Provider設定"
-                    : "ブラウザーデモは外部AIへ接続せずDemo Providerを使用します"}
-                >⚙</button>
-              </div>
-            </div>
-
-            <div class="assistant-mode-switch" role="tablist" aria-label="制作アシスト種別">
-              <button
-                class:active={$assistantSession.mode === "guide"}
-                type="button"
-                role="tab"
-                aria-selected={$assistantSession.mode === "guide"}
-                onclick={() => setAssistantMode("guide")}
-              >
-                <strong>制作ガイド</strong>
-                <span>固定フロー · API不要</span>
-              </button>
-              <button
-                class:active={$assistantSession.mode === "ai"}
-                type="button"
-                role="tab"
-                aria-selected={$assistantSession.mode === "ai"}
-                onclick={() => setAssistantMode("ai")}
-              >
-                <strong>AI相談</strong>
-                <span>自由な相談・創作</span>
-              </button>
-            </div>
-
-            <div class="chat-scroll" aria-live="polite">
-              <div class="day-separator"><span>今日</span></div>
-              {#each $assistantSession.messages as message (message.id)}
-                <article class:assistant-message={message.role === "assistant"} class:user-message={message.role === "user"} class="message">
-                  {#if message.role === "assistant"}<div class="ai-avatar" aria-hidden="true">✦</div>{/if}
-                  <div class="message-body">
-                    <p>{message.content}</p>
-                    {#if message.commandLabel}<span class="command-chip">{message.commandLabel}</span>{/if}
-                  </div>
-                </article>
-              {/each}
-              {#if $assistantSession.failureRecovery}
-                <AiFallbackCard
-                  recovery={$assistantSession.failureRecovery}
-                  busy={$assistantSession.aiBusy}
-                  onretry={() => void retryFailedAiRequest()}
-                  onguide={continueWithOfflineFallback}
-                  onsettings={openAiSettings}
-                  onclose={dismissAiFailure}
-                />
-              {/if}
-              {#if $assistantSession.inlineError}
-                <article class="message assistant-message ai-error-message">
-                  <div class="ai-avatar" aria-hidden="true">!</div>
-                  <div class="message-body"><p>{$assistantSession.inlineError}</p><span class="command-chip">履歴には保存されません</span></div>
-                </article>
-              {/if}
-              {#if $assistantSession.aiBusy}
-                <article class="message assistant-message ai-thinking">
-                  <div class="ai-avatar" aria-hidden="true">✦</div>
-                  <div class="message-body"><p><span></span>変更案を生成しています…</p></div>
-                </article>
-              {/if}
-              {#if $assistantSession.pendingProposal}
-                <AiProposalCard
-                  preview={$assistantSession.pendingProposal.preview}
-                  onapply={applyPendingProposal}
-                  oncancel={discardPendingProposal}
-                />
-              {/if}
-              {#if inspectorVisible}
-                <ProjectInspector
-                  findings={inspectionFindings}
-                  onclose={() => (inspectorVisible = false)}
-                  onrefresh={refreshInspector}
-                />
-              {/if}
-            </div>
-
-            <div class="composer-wrap">
-              {#if $assistantSession.mode === "guide"}
-                <div class="suggestions guided-suggestions" aria-label="固定制作ガイド">
-                  <button type="button" onclick={beginRecommendedWorkflow}>おすすめの次作業</button>
-                  {#each GUIDED_WORKFLOWS as workflow (workflow.id)}
-                    <button
-                      type="button"
-                      title={workflow.description}
-                      onclick={() => beginGuidedWorkflow(workflow.id)}
-                    >{workflow.label}</button>
-                  {/each}
-                  <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
-                </div>
-                <div class="guided-composer-status">
-                  {#if $assistantSession.guidedWorkflow}
-                    <span>{$assistantSession.guidedWorkflow.prompt.progressLabel}</span>
-                    <strong>{$assistantSession.guidedWorkflow.prompt.inputLabel}</strong>
-                  {:else}
-                    <span>固定ガイド · 待機中</span>
-                    <strong>上のガイドを選ぶと質問が始まります</strong>
-                  {/if}
-                </div>
-              {:else}
-                <div class="suggestions" aria-label="AI入力候補">
-                  <button type="button" onclick={() => assistantSession.setDraft("主人公を『一樹』で追加")}>主人公を提案</button>
-                  <button type="button" onclick={() => assistantSession.setDraft("次のシーンを考えて")}>次のシーンを相談</button>
-                  <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
-                </div>
-                <AiProjectFocusPicker
-                  {project}
-                  selection={$assistantSession.projectFocusSelection}
-                  onchange={assistantSession.setProjectFocusSelection}
-                />
-                <AiStoryBibleContextPicker
-                  {project}
-                  bible={storyBible}
-                  selection={$assistantSession.storyBibleContextSelection}
-                  onchange={assistantSession.setStoryBibleContextSelection}
-                />
-              {/if}
-              <div class="composer">
-                <textarea
-                  value={$assistantSession.draft}
-                  oninput={(event) =>
-                    assistantSession.setDraft(event.currentTarget.value)}
-                  onkeydown={handleComposerKeydown}
-                  rows="2"
-                  maxlength={$assistantSession.mode === "ai" ? CHAT_MESSAGE_MAX_CHARS : 1_000}
-                  aria-label={composerLabel}
-                  placeholder={composerPlaceholder}
-                  disabled={$assistantSession.mode === "guide" && !$assistantSession.guidedWorkflow}
-                ></textarea>
-                <div class="composer-footer">
-                  {#if $assistantSession.mode === "ai"}
-                    <button class="provider-indicator" type="button" onclick={openAiSettings}>
-                      <i></i>{providerLabel}
-                    </button>
-                  {:else}
-                    <span class="guide-indicator"><i></i>固定ガイド · オフライン</span>
-                  {/if}
-                  <span>Enterで送信 · Shift+Enterで改行</span>
-                  <button
-                    class="send-button"
-                    type="button"
-                    onclick={sendMessage}
-                    disabled={!$assistantSession.draft.trim() || $assistantSession.aiBusy || $assistantSession.chatHistoryBusy || ($assistantSession.mode === "guide" && !$assistantSession.guidedWorkflow)}
-                    aria-label="送信"
-                  >↑</button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <AssistantWorkspace
+            {project}
+            bible={storyBible}
+            assistant={assistantSession}
+            hasProjectSession={session !== null}
+            aiNative={aiGateway.native}
+            {providerLabel}
+            {inspectorVisible}
+            {inspectionFindings}
+            actions={assistantWorkspaceActions}
+          />
         {:else if editorMode === "bible"}
           {#key editorRevision}
             <StoryBibleEditor
