@@ -242,11 +242,15 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
 
 ### M14D: 保守性と起動性能
 
-#### M14D-1 `StudioApp`責務分割
+#### M14D-1 `StudioApp`責務分割（進行中）
 
 設計書:
 
 - `docs/design/26-studio-orchestration-boundaries-v0.1.md`
+
+進捗:
+
+- [x] M14D-1A: Asset Libraryの表示、絞り込み、表示名draftをComponentへ分離する。
 
 分割候補:
 

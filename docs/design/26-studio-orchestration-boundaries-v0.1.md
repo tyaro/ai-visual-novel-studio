@@ -1,0 +1,146 @@
+# Studio orchestration境界設計 v0.1
+
+## 1. 目的
+
+`StudioApp.svelte`を、Project session、Editor、AI、Runtime、Asset Libraryの全詳細を一つで抱えるComponentから、画面構成とProject変更のオーケストレーションを担うrootへ段階的に整理する。
+
+分割中も次を不変とする。
+
+- Project変更は既存`handleProjectCommand(s)`または明示的なProject transitionを経由する。
+- UI ComponentはProject domain modelを直接変更しない。
+- Editor draft guard、Undo／Redo、autosave、Runtime continuityを維持する。
+- Project Schema、永続化形式、Gateway interfaceを変更しない。
+
+## 2. 現状の責務
+
+2026-07-29時点の`StudioApp`は約2,300行で、次を担当する。
+
+1. Project session作成、読込、保存、autosave、復旧
+2. Story Bible、AI会話、AI提案
+3. 共通Undo／Redoとdraft transition
+4. 制作mode、検索、modal状態
+5. Build
+6. Asset Import、参照表示、表示名draft、登録解除
+7. 全Editor、Runtime、Asset Libraryの画面構成
+
+一度に移動せず、利用者から独立して確認できる小Issueへ分ける。
+
+## 3. 分割順
+
+### M14D-1A Asset Library
+
+最初にAsset Libraryの表示責務を分離する。
+
+理由:
+
+- Project／Runtime／AIの中心状態から独立した一時UI状態がまとまっている。
+- Project変更callbackを少数に限定できる。
+- M14C-2で追加したAsset折り畳み時のdraft保持を単独で回帰確認できる。
+
+### 後続候補
+
+1. Project sessionと保存・復旧
+2. 共通Undo／Redoとdraft transition
+3. AI会話、提案、fallback
+4. 制作modeとmodal orchestration
+
+後続候補はM14D-1A完了後に行数、依存、回帰リスクを再監査してIssue化する。
+
+## 4. Asset Library Component境界
+
+`AssetLibrary.svelte`は次を受け取る。
+
+```ts
+project: Project;
+thumbnails: Record<string, string>;
+capabilities: StudioCapabilities;
+busy: boolean;
+collapsed: boolean;
+onimport(type: AssetType): Promise<boolean>;
+onrename(asset: Asset, name: string): boolean;
+onunregister(asset: Asset): void;
+```
+
+Componentが所有する一時UI状態:
+
+- `selectedAssetType`
+- `importType`
+- `assetNameDrafts`
+
+Componentが担当する表示:
+
+- headingと登録件数
+- Asset type filter
+- Import種別とDesktop能力表示
+- Asset card、参照数、thumbnail
+- 表示名draftと反映button
+- 登録解除button
+- empty stateとAsset追加button
+
+## 5. Project変更境界
+
+`AssetLibrary`は禁止:
+
+- `applyProjectCommand`のimport
+- Project、Asset objectの直接変更
+- Gatewayのimport
+- notificationの直接管理
+
+親`StudioApp`は既存経路を維持する。
+
+### Import
+
+1. Componentが選択中typeを`onimport(type)`へ渡す。
+2. 親がsession、desktop能力を検証する。
+3. 親がfile選択とGateway Importを実行する。
+4. 親が各Assetへ`asset.upsert`を適用したProjectを共通transitionへ渡す。
+5. 成功時だけ`true`を返し、Componentはfilterをimport typeへ切り替える。
+
+### Rename
+
+1. Componentはinputをlocal draftとして保持する。
+2. `反映`でtrim済み候補を`onrename`へ渡す。
+3. 親は空文字を拒否し、既存`handleProjectCommand`へ`asset.upsert`を渡す。
+4. 成功時だけ`true`を返し、Componentはdraftを破棄する。
+
+### Unregister
+
+1. Componentは参照数を表示し、参照中buttonをdisabledにする。
+2. 親も参照状態を再検証する。
+3. 確認後に既存`handleProjectCommand`へ`entity.delete`を渡す。
+
+UI側と親側の二重検証は、callbackの別経路利用やProject更新との競合に備えて維持する。
+
+## 6. Pure presentation logic
+
+次を`lib/assets/asset-library.ts`へ移す。
+
+- filter option定義
+- Import type option定義
+- Asset typeによるfilter
+- Asset icon
+- metadata label
+
+Projectを変更しない純粋関数とし、unit testで全type、寸法、media type、filterを確認する。
+
+## 7. Session切替
+
+Componentは`project.id`変更時に`assetNameDrafts`だけを破棄する。
+
+既存挙動と同じく、Asset type filterとImport typeは同一アプリsession内で維持する。M14C-2の折り畳みはComponentをunmountしないため、同一Project内のdraftも維持する。
+
+## 8. CSS
+
+M14D-1Aではvisual regressionを避けるため、Asset Libraryの既存global CSS selectorを維持する。Component scoped CSSへの移動は見た目とbundleへの影響を別Issueで判断する。
+
+## 9. 受け入れ条件
+
+- Asset Library markupと一時UI状態が`StudioApp`から除かれる。
+- `StudioApp`に残るAsset責務がImport、Project Command、notificationのオーケストレーションに限定される。
+- RenameとUnregisterが既存`handleProjectCommand`を経由する。
+- Importが既存Project transitionとUndo／Redo履歴を維持する。
+- Asset type、Import type、表示名draftの利用者挙動が変わらない。
+- 折り畳みと再表示で表示名draftが維持される。
+- Project切替時に古い表示名draftが残らない。
+- pure presentation logicへunit testがある。
+- `pnpm check`、`pnpm test`、`pnpm build`が成功する。

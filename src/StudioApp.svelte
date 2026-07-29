@@ -6,6 +6,7 @@
   import AiProjectFocusPicker from "./lib/components/AiProjectFocusPicker.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
   import AiStoryBibleContextPicker from "./lib/components/AiStoryBibleContextPicker.svelte";
+  import AssetLibrary from "./lib/components/AssetLibrary.svelte";
   import BranchExplorer from "./lib/components/BranchExplorer.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
@@ -208,33 +209,10 @@
   } | null = null;
   let draftTransitionBusy = false;
   let allowWindowClose = false;
-  let selectedAssetType: AssetType | "all" = "all";
-  let importType: AssetType = "background";
-  let assetNameDrafts: Record<string, string> = {};
   let workspaceViewMode: WorkspaceViewMode = "split";
   let assetsCollapsed = false;
   let messages: ChatMessage[] = [createConversationGreeting()];
 
-  const assetTypes: Array<{ id: AssetType | "all"; label: string }> = [
-    { id: "all", label: "すべて" },
-    { id: "background", label: "背景" },
-    { id: "character", label: "立ち絵" },
-    { id: "bgm", label: "BGM" },
-    { id: "voice", label: "Voice" },
-    { id: "se", label: "SE" },
-  ];
-
-  const importTypes: Array<{ id: AssetType; label: string }> = [
-    { id: "background", label: "背景" },
-    { id: "character", label: "立ち絵" },
-    { id: "bgm", label: "BGM" },
-    { id: "voice", label: "Voice" },
-    { id: "se", label: "SE" },
-  ];
-
-  $: filteredAssets = project.assets.filter(
-    (asset) => selectedAssetType === "all" || asset.type === selectedAssetType,
-  );
   $: saveStateLabel = getSaveStateLabel(
     busyAction,
     autosaveState,
@@ -492,19 +470,19 @@
     }
   }
 
-  async function importAssets(): Promise<void> {
+  async function importAssets(importType: AssetType): Promise<boolean> {
     if (!session) {
       notify("先にプロジェクトを新規作成または開いてください。", "error");
-      return;
+      return false;
     }
     if (!gateway.native) {
       notify("アセット取込はデスクトップアプリで利用できます。", "error");
-      return;
+      return false;
     }
     busyAction = "import";
     try {
       const selected = await selectAssetFiles(importType);
-      if (selected.length === 0) return;
+      if (selected.length === 0) return false;
       let nextProject = project;
       const nextThumbnails = { ...thumbnails };
       let importedCount = 0;
@@ -528,10 +506,11 @@
         `${importedCount}件のアセットを取り込み`,
         nextProject,
       );
-      selectedAssetType = importType;
       notify(`${importedCount}件のアセットを取り込みました。`, "success");
+      return true;
     } catch (error) {
       notify(normalizeProjectError(error).message, "error");
+      return false;
     } finally {
       busyAction = null;
     }
@@ -1323,7 +1302,6 @@
     pendingDraftTransition = null;
     editorFocus = null;
     projectSearchVisible = false;
-    assetNameDrafts = {};
     session = nextSession;
     project = nextSession.project;
     editHistory = createStudioEditHistory();
@@ -1682,37 +1660,17 @@
     ].join("|");
   }
 
-  function iconForAsset(type: AssetType): string {
-    return {
-      background: "景",
-      character: "人",
-      bgm: "音",
-      voice: "声",
-      se: "効",
-    }[type];
-  }
-
-  function assetMetadata(asset: Asset): string {
-    if (asset.width && asset.height) return `${asset.type} · ${asset.width} × ${asset.height}`;
-    return asset.mediaType ? `${asset.type} · ${asset.mediaType}` : asset.type;
-  }
-
-  function setAssetNameDraft(assetId: string, name: string): void {
-    assetNameDrafts = { ...assetNameDrafts, [assetId]: name };
-  }
-
   function renameAsset(
     asset: Asset,
-    rawName = assetNameDrafts[asset.id] ?? asset.name,
-  ): void {
+    rawName: string,
+  ): boolean {
     const name = rawName.trim();
     if (!name) {
       notify("アセットの表示名は空にできません。", "error");
-      return;
+      return false;
     }
     if (name === asset.name) {
-      clearAssetNameDraft(asset.id);
-      return;
+      return true;
     }
     if (
       handleProjectCommand({
@@ -1720,16 +1678,10 @@
         payload: { ...structuredClone(asset), name },
       })
     ) {
-      clearAssetNameDraft(asset.id);
       notify(`アセット名を「${name}」へ変更しました。`, "success");
+      return true;
     }
-  }
-
-  function clearAssetNameDraft(assetId: string): void {
-    if (!(assetId in assetNameDrafts)) return;
-    const nextDrafts = { ...assetNameDrafts };
-    delete nextDrafts[assetId];
-    assetNameDrafts = nextDrafts;
+    return false;
   }
 
   function unregisterAsset(asset: Asset): void {
@@ -2114,111 +2066,16 @@
     />
   </main>
 
-  <section
-    id="assets-library"
-    class="assets-panel"
-    class:collapsed={assetsCollapsed}
-    aria-label="アセット"
-  >
-    <div class="assets-heading">
-      <div>
-        <p class="section-kicker">PROJECT LIBRARY</p>
-        <div class="assets-title-line">
-          <h2>Assets</h2>
-          <span>{project.assets.length}件</span>
-        </div>
-      </div>
-      <nav class="asset-tabs" aria-label="アセット種別">
-        {#each assetTypes as type}
-          <button class:active={selectedAssetType === type.id} type="button" aria-pressed={selectedAssetType === type.id} onclick={() => (selectedAssetType = type.id)}>{type.label}</button>
-        {/each}
-      </nav>
-      <div class="import-controls">
-        {#if !studioCapabilities.assetImportAvailable}
-          <span
-            class="desktop-only-note"
-            title="OSファイルからのAsset Importはデスクトップ版で利用できます"
-          >Desktop</span>
-        {/if}
-        <select bind:value={importType} aria-label="取り込むアセット種別" disabled={busyAction === "import"}>
-          {#each importTypes as type}<option value={type.id}>{type.label}</option>{/each}
-        </select>
-        <button
-          class="button import-button"
-          type="button"
-          onclick={importAssets}
-          disabled={busyAction === "import"}
-          title={studioCapabilities.assetImportAvailable
-            ? "OSファイルからAssetを取り込む"
-            : "Asset Importはデスクトップ版で利用できます"}
-        >
-          {busyAction === "import" ? "取込中…" : "＋ Import"}
-        </button>
-      </div>
-    </div>
-
-    <div class="asset-strip">
-      {#each filteredAssets as asset (asset.id)}
-        {@const references = findAssetReferences(project, asset.id)}
-        <article class:in-use={references.length > 0} class="asset-card">
-          <div class="asset-thumb">
-            {#if thumbnails[asset.id]}
-              <img src={thumbnails[asset.id]} alt={`${asset.name}のサムネイル`} />
-            {:else}
-              <span>{iconForAsset(asset.type)}</span>
-            {/if}
-          </div>
-          <div class="asset-details">
-            <label>
-              <span>表示名</span>
-              <div class="asset-name-row">
-                <input
-                  value={assetNameDrafts[asset.id] ?? asset.name}
-                  oninput={(event) =>
-                    setAssetNameDraft(asset.id, event.currentTarget.value)}
-                  aria-label={`${asset.name}の表示名`}
-                />
-                <button
-                  class="asset-rename"
-                  type="button"
-                  onclick={() => renameAsset(asset)}
-                  disabled={(assetNameDrafts[asset.id] ?? asset.name).trim() ===
-                    asset.name}
-                >反映</button>
-              </div>
-            </label>
-            <span class="asset-meta">{assetMetadata(asset)}</span>
-            <div class="asset-management">
-              <span
-                class:used={references.length > 0}
-                title={references.map((reference) => reference.label).join("\n")}
-              >
-                {references.length ? `使用中 ${references.length}` : "未使用"}
-              </span>
-              <button
-                type="button"
-                onclick={() => unregisterAsset(asset)}
-                disabled={references.length > 0}
-                title={references.length
-                  ? `参照中: ${references.map((reference) => reference.label).join("、")}`
-                  : "Project登録だけを解除し、元ファイルは残します"}
-              >登録解除</button>
-            </div>
-          </div>
-        </article>
-      {:else}
-        <div class="empty-assets">この種類のアセットはまだありません。</div>
-      {/each}
-      <button
-        class="add-asset-card"
-        type="button"
-        onclick={importAssets}
-        title={studioCapabilities.assetImportAvailable
-          ? "Assetを追加"
-          : "Asset Importはデスクトップ版で利用できます"}
-      ><span>＋</span>アセットを追加{#if !studioCapabilities.assetImportAvailable}<small>Desktop</small>{/if}</button>
-    </div>
-  </section>
+  <AssetLibrary
+    {project}
+    {thumbnails}
+    capabilities={studioCapabilities}
+    busy={busyAction === "import"}
+    collapsed={assetsCollapsed}
+    onimport={importAssets}
+    onrename={renameAsset}
+    onunregister={unregisterAsset}
+  />
 </div>
 
 <NewProjectModal
