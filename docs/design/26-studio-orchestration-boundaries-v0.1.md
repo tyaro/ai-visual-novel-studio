@@ -70,6 +70,12 @@ Project sessionと保存・復旧の状態機械はautosave、Story Bible、Chat
 
 M14D-1C後も`StudioApp`は制作モード7種の定義とtab markupを持つ。モード変更そのものはDraft Guard、Project検索、完成ナビゲーターからも呼ばれるため親のオーケストレーション責務として残し、tabの定義と表示だけをComponentへ分離する。
 
+### M14D-1E AI制作アシスト
+
+次の大きな責務分離は固定制作ガイド、AI相談、変更案、フォールバック、会話履歴、入力UIを対象とする。一括移動せず、状態、表示、履歴永続化、AI要求／提案lifecycleへ分ける。
+
+詳細設計、段階的セーブポイント、停止条件は`docs/design/30-ai-assistant-orchestration-boundary-v0.1.md`を正本とする。Project sessionと保存・復旧はM14D-1Fとして別に扱い、M14D-1Eでは保存時のRuntime continuity実装を変更しない。
+
 ## 4. Asset Library Component境界
 
 `AssetLibrary.svelte`は次を受け取る。
