@@ -220,7 +220,11 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
 - パネル切替で未適用下書きが失われない。
 - Auto、Skip、保存系操作の状態が既存Runtime契約と一致する。
 
-#### M14C-3 キーボード操作と支援技術
+#### M14C-3 キーボード操作と支援技術（完了）
+
+設計書:
+
+- `docs/design/30-keyboard-accessibility-v0.1.md`
 
 作業:
 

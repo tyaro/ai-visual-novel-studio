@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
   import type { StudioStoryBible } from "../bible/types";
   import type { Project } from "../domain/types";
   import {
@@ -14,7 +15,6 @@
 
   let query = "";
   let selectedIndex = 0;
-  let searchInput: HTMLInputElement;
   let wasVisible = false;
 
   $: results = searchProject(project, bible, query);
@@ -24,7 +24,6 @@
   $: if (visible && !wasVisible) {
     query = "";
     selectedIndex = 0;
-    queueMicrotask(() => searchInput?.focus());
   }
   $: wasVisible = visible;
 
@@ -33,11 +32,6 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onclose();
-      return;
-    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (results.length) {
@@ -67,20 +61,20 @@
     onclick={(event) => {
       if (event.target === event.currentTarget) onclose();
     }}
-    onkeydown={(event) => event.key === "Escape" && onclose()}
   >
     <div
       class="search-modal"
       role="dialog"
       aria-modal="true"
       aria-label="プロジェクト横断検索"
+      use:modalFocus={{ onEscape: onclose }}
     >
       <header>
         <span aria-hidden="true">⌕</span>
         <input
-          bind:this={searchInput}
           bind:value={query}
           onkeydown={handleKeydown}
+          data-modal-initial-focus
           aria-label="プロジェクトを横断検索"
           placeholder="キャラクター、シーン本文、変数、設定資料を検索"
           autocomplete="off"

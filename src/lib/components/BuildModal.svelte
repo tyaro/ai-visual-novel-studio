@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
   import {
     canStartBuild,
     type BuildReadiness,
@@ -29,8 +30,14 @@
 
 {#if visible}
   <div class="modal-backdrop" role="presentation">
-    <div class="project-modal build-modal" role="dialog" aria-modal="true" aria-labelledby="build-title">
-      <div class:complete={Boolean(result)} class="modal-icon">{result ? "✓" : "▶"}</div>
+    <div
+      class="project-modal build-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="build-title"
+      use:modalFocus={{ onEscape: () => !busy && onclose() }}
+    >
+      <div class:complete={Boolean(result)} class="modal-icon" aria-hidden="true">{result ? "✓" : "▶"}</div>
       <p class="build-kicker">WINDOWS DISTRIBUTION</p>
       <h2 id="build-title">{result ? "作品フォルダを生成しました" : "Windows向けにBuild"}</h2>
       {#if result}
@@ -59,7 +66,7 @@
             readonly
             placeholder="フォルダを選択してください"
           />
-          <button type="button" onclick={onchoose} disabled={busy}>選択</button>
+          <button type="button" onclick={onchoose} disabled={busy} data-modal-initial-focus>選択</button>
         </div>
         <p class="folder-preview">
           同名の成果物は上書きせず、<span>{title}-Windows</span>の連番フォルダを作成します。
@@ -112,7 +119,7 @@
       {#if busy}
         <div class="build-progress"><i></i><span>保存・検証・パッケージ生成中…</span></div>
       {/if}
-      {#if error}<p class="form-error">{error}</p>{/if}
+      {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
       <div class="modal-actions">
         <button class="button ghost" type="button" onclick={onclose} disabled={busy}>

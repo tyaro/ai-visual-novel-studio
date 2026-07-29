@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
   import type {
     Project,
     RuntimeSaveSummary,
@@ -92,6 +93,10 @@
     role="dialog"
     aria-modal="true"
     aria-label="RuntimeセーブとBacklog"
+    use:modalFocus={{
+      onEscape: onclose,
+      initialFocus: '[role="tab"][aria-selected="true"]',
+    }}
   >
     <header>
       <div>

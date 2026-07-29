@@ -764,10 +764,15 @@
   <aside class="scene-list">
     <div class="scene-heading">
       <div><span>SCENES</span><strong>{project.story.scenes.length} scenes</strong></div>
-      <button type="button" onclick={addScene}>＋</button>
+      <button type="button" onclick={addScene} aria-label="シーンを追加">＋</button>
     </div>
     {#each project.story.scenes as scene, index (scene.id)}
-      <button class:active={scene.id === selectedSceneId} type="button" onclick={() => selectScene(scene)}>
+      <button
+        class:active={scene.id === selectedSceneId}
+        type="button"
+        aria-current={scene.id === selectedSceneId ? "true" : undefined}
+        onclick={() => selectScene(scene)}
+      >
         <span class="scene-number">{String(index + 1).padStart(2, "0")}</span>
         <span><strong>{scene.title}</strong><small>{scene.nodes.length} nodes {project.story.startSceneId === scene.id ? "· START" : ""}</small></span>
       </button>
@@ -809,13 +814,18 @@
       <div class="node-workspace">
         <aside class="node-list">
           <div class="node-add">
-            <select bind:value={newNodeType}>
+            <select bind:value={newNodeType} aria-label="追加するノード種別">
               {#each Object.entries(nodeLabels) as [value, label]}<option {value}>{label}</option>{/each}
             </select>
-            <button type="button" onclick={addNode}>＋</button>
+            <button type="button" onclick={addNode} aria-label="ノードを追加">＋</button>
           </div>
           {#each draft.nodes as node, index (node.id)}
-            <button class:active={node.id === selectedNodeId} type="button" onclick={() => selectNode(node.id)}>
+            <button
+              class:active={node.id === selectedNodeId}
+              type="button"
+              aria-current={node.id === selectedNodeId ? "true" : undefined}
+              onclick={() => selectNode(node.id)}
+            >
               <span>{index + 1}</span>
               <span><strong>{nodeLabels[node.type]}</strong><small>{nodeSummary(node)}</small></span>
             </button>
@@ -828,7 +838,7 @@
           {#if selectedNode}
             <div class="node-toolbar">
               <div><span>{nodeLabels[selectedNode.type].toUpperCase()} NODE</span><code>{selectedNode.id}</code></div>
-              <div><button type="button" onclick={() => moveNode(-1)}>↑</button><button type="button" onclick={() => moveNode(1)}>↓</button><button type="button" onclick={duplicateNode} disabled={isNew}>複製</button><button class="danger" type="button" onclick={deleteNode}>削除</button></div>
+              <div><button type="button" onclick={() => moveNode(-1)} aria-label="ノードを上へ移動">↑</button><button type="button" onclick={() => moveNode(1)} aria-label="ノードを下へ移動">↓</button><button type="button" onclick={duplicateNode} disabled={isNew}>複製</button><button class="danger" type="button" onclick={deleteNode}>削除</button></div>
             </div>
 
             {#if selectedNode.type === "narration"}
@@ -886,7 +896,7 @@
               <div class="subheading"><strong>選択肢</strong><button type="button" onclick={() => addChoice(selectedNode)}>＋ 選択肢</button></div>
               {#each selectedNode.choices as choice, choiceIndex (choice.id)}
                 <article class="choice-card">
-                  <div class="choice-title"><span>CHOICE {choiceIndex + 1}</span><button type="button" onclick={() => deleteChoice(selectedNode, choiceIndex)}>×</button></div>
+                  <div class="choice-title"><span>CHOICE {choiceIndex + 1}</span><button type="button" aria-label={`選択肢${choiceIndex + 1}を削除`} onclick={() => deleteChoice(selectedNode, choiceIndex)}>×</button></div>
                   <label>表示文<input value={choice.label} oninput={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, label: event.currentTarget.value })} /></label>
                   <label>遷移先
                     <select value={choice.targetSceneId} onchange={(event) => updateChoice(selectedNode, choiceIndex, { ...choice, targetSceneId: event.currentTarget.value })}>
@@ -919,7 +929,7 @@
                       {:else}
                         <input type={variableType(effect.variableId) === "number" ? "number" : "text"} value={String(effect.value)} oninput={(event) => updateChoiceEffect(selectedNode, choiceIndex, effectIndex, { ...effect, value: parseValue(effect.variableId, event.currentTarget.value) })} />
                       {/if}
-                      <button type="button" onclick={() => deleteChoiceEffect(selectedNode, choiceIndex, effectIndex)}>×</button>
+                      <button type="button" aria-label={`選択肢${choiceIndex + 1}の変数操作${effectIndex + 1}を削除`} onclick={() => deleteChoiceEffect(selectedNode, choiceIndex, effectIndex)}>×</button>
                     </div>
                   {/each}
                 </article>
@@ -939,7 +949,7 @@
                   {:else}
                     <input type={variableType(effect.variableId) === "number" ? "number" : "text"} value={String(effect.value)} oninput={(event) => updateCommandEffect(selectedNode, effectIndex, { ...effect, value: parseValue(effect.variableId, event.currentTarget.value) })} />
                   {/if}
-                  <button type="button" onclick={() => deleteCommandEffect(selectedNode, effectIndex)}>×</button>
+                  <button type="button" aria-label={`変数操作${effectIndex + 1}を削除`} onclick={() => deleteCommandEffect(selectedNode, effectIndex)}>×</button>
                 </div>
               {/each}
               {#if !project.variables.length}<p class="hint">先に変数を作成してください。</p>{/if}

@@ -163,7 +163,12 @@
   <div class="variable-grid">
     <aside>
       {#each project.variables as variable (variable.id)}
-        <button class:active={variable.id === selectedId} type="button" onclick={() => selectVariable(variable)}>
+        <button
+          class:active={variable.id === selectedId}
+          type="button"
+          aria-current={variable.id === selectedId ? "true" : undefined}
+          onclick={() => selectVariable(variable)}
+        >
           <span class:type-number={variable.type === "number"} class:type-string={variable.type === "string"}>{variable.type.slice(0, 1).toUpperCase()}</span>
           <span><strong>{variable.name}</strong><small>{variable.id}</small></span>
         </button>

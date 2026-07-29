@@ -1849,13 +1849,13 @@
   >
     <section class="panel creation-panel" aria-label="制作エディター">
       <nav class="studio-mode-tabs" aria-label="制作モード">
-        <button class:active={editorMode === "chat"} type="button" onclick={() => changeEditorMode("chat")}><span>✦</span>制作アシスト</button>
-        <button class:active={editorMode === "bible"} type="button" onclick={() => changeEditorMode("bible")}><span>▤</span>設定資料</button>
-        <button class:active={editorMode === "characters"} type="button" onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
-        <button class:active={editorMode === "story"} type="button" onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
-        <button class:active={editorMode === "branches"} type="button" onclick={() => changeEditorMode("branches")}><span>⑂</span>分岐</button>
-        <button class:active={editorMode === "variables"} type="button" onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
-        <button class:active={editorMode === "settings"} type="button" onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
+        <button class:active={editorMode === "chat"} type="button" aria-pressed={editorMode === "chat"} onclick={() => changeEditorMode("chat")}><span>✦</span>制作アシスト</button>
+        <button class:active={editorMode === "bible"} type="button" aria-pressed={editorMode === "bible"} onclick={() => changeEditorMode("bible")}><span>▤</span>設定資料</button>
+        <button class:active={editorMode === "characters"} type="button" aria-pressed={editorMode === "characters"} onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
+        <button class:active={editorMode === "story"} type="button" aria-pressed={editorMode === "story"} onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
+        <button class:active={editorMode === "branches"} type="button" aria-pressed={editorMode === "branches"} onclick={() => changeEditorMode("branches")}><span>⑂</span>分岐</button>
+        <button class:active={editorMode === "variables"} type="button" aria-pressed={editorMode === "variables"} onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
+        <button class:active={editorMode === "settings"} type="button" aria-pressed={editorMode === "settings"} onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
       </nav>
 
       <ProjectCompletionNavigator
@@ -2130,7 +2130,7 @@
       </div>
       <nav class="asset-tabs" aria-label="アセット種別">
         {#each assetTypes as type}
-          <button class:active={selectedAssetType === type.id} type="button" onclick={() => (selectedAssetType = type.id)}>{type.label}</button>
+          <button class:active={selectedAssetType === type.id} type="button" aria-pressed={selectedAssetType === type.id} onclick={() => (selectedAssetType = type.id)}>{type.label}</button>
         {/each}
       </nav>
       <div class="import-controls">

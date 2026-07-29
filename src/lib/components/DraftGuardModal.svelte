@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
+
   export let visible = false;
   export let label = "";
   export let canApply = false;
@@ -16,6 +18,7 @@
       aria-modal="true"
       aria-labelledby="draft-guard-title"
       aria-describedby="draft-guard-description"
+      use:modalFocus={{ onEscape: () => !busy && onstay() }}
     >
       <div class="draft-guard-symbol" aria-hidden="true">✎</div>
       <p class="eyebrow">UNAPPLIED DRAFT</p>
@@ -29,7 +32,7 @@
         </p>
       {/if}
       <div class="draft-guard-actions">
-        <button type="button" class="stay" onclick={onstay} disabled={busy}>
+        <button type="button" class="stay" onclick={onstay} disabled={busy} data-modal-initial-focus>
           編集を続ける
         </button>
         <button type="button" class="discard" onclick={ondiscard} disabled={busy}>

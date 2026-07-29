@@ -465,13 +465,13 @@
       <strong>設定資料庫</strong>
     </div>
     <nav aria-label="設定資料の種類">
-      <button class:active={tab === "entries"} type="button" onclick={() => changeTab("entries")}>
+      <button class:active={tab === "entries"} type="button" aria-pressed={tab === "entries"} onclick={() => changeTab("entries")}>
         世界・場所 <small>{bible.entries.length}</small>
       </button>
-      <button class:active={tab === "characters"} type="button" onclick={() => changeTab("characters")}>
+      <button class:active={tab === "characters"} type="button" aria-pressed={tab === "characters"} onclick={() => changeTab("characters")}>
         人物補足 <small>{bible.characterNotes.length}</small>
       </button>
-      <button class:active={tab === "scenes"} type="button" onclick={() => changeTab("scenes")}>
+      <button class:active={tab === "scenes"} type="button" aria-pressed={tab === "scenes"} onclick={() => changeTab("scenes")}>
         シーン補足 <small>{bible.sceneNotes.length}</small>
       </button>
     </nav>

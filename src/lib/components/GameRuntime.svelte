@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
   import { onDestroy, onMount, tick } from "svelte";
   import type {
     Asset,
@@ -1104,8 +1105,14 @@
 
     {#if menuOpen}
       <div class="menu-backdrop" role="presentation" onclick={closeMenuFromBackdrop}>
-        <div class="game-menu" role="dialog" aria-label="ゲームメニュー">
-          <header><span>GAME MENU</span><button type="button" onclick={() => (menuOpen = false)}>×</button></header>
+        <div
+          class="game-menu"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ゲームメニュー"
+          use:modalFocus={{ onEscape: () => (menuOpen = false) }}
+        >
+          <header><span>GAME MENU</span><button type="button" onclick={() => (menuOpen = false)} aria-label="ゲームメニューを閉じる">×</button></header>
           <button type="button" onclick={quickSave} disabled={!runtimeState || saveBusy || stageProcessing || frame?.type === "stage"}>
             <strong>Quick Save</strong><span>現在の場面を保存</span>
           </button>

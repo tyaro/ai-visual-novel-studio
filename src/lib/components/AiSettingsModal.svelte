@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from "../accessibility/modal-focus";
   import type { AiProviderConfig } from "../ai/types";
 
   export let visible: boolean;
@@ -44,8 +45,14 @@
 
 {#if visible}
   <div class="modal-backdrop" role="presentation" onclick={handleBackdrop}>
-    <div class="project-modal ai-settings-modal" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title">
-      <div class="modal-icon">✦</div>
+    <div
+      class="project-modal ai-settings-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ai-settings-title"
+      use:modalFocus={{ onEscape: () => !busy && onclose() }}
+    >
+      <div class="modal-icon" aria-hidden="true">✦</div>
       <h2 id="ai-settings-title">AI Provider設定</h2>
       <p class="modal-description">
         Projectの変更案を生成するProviderを選びます。変更は確認するまでProjectへ適用されません。
@@ -62,6 +69,7 @@
       <select
         id="ai-provider"
         class="text-field"
+        data-modal-initial-focus
         value={config.type}
         onchange={(event) => changeProvider(event.currentTarget.value as "openai" | "ollama")}
       >
@@ -120,7 +128,7 @@
         </div>
       {/if}
 
-      {#if error}<p class="form-error">{error}</p>{/if}
+      {#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
       <div class="modal-actions">
         <button class="button primary" type="button" onclick={onclose} disabled={busy}>完了</button>

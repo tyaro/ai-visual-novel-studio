@@ -252,13 +252,14 @@
   <aside class="entity-list">
     <div class="list-heading">
       <div><span>CHARACTERS</span><strong>{project.characters.length}人</strong></div>
-      <button type="button" onclick={addCharacter}>＋</button>
+      <button type="button" onclick={addCharacter} aria-label="キャラクターを追加">＋</button>
     </div>
     {#each project.characters as character (character.id)}
       <button
         class:active={character.id === selectedId}
         class="entity-item"
         type="button"
+        aria-current={character.id === selectedId ? "true" : undefined}
         onclick={() => selectCharacter(character)}
       >
         <span class="avatar">{character.name.slice(0, 1)}</span>
