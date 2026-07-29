@@ -125,6 +125,42 @@ CoordinatorはSvelte readable storeとして公開し、外部から任意のobj
 - flush
 - clear and seed greeting
 
+公開する値と操作:
+
+```ts
+interface ChatHistoryTarget {
+  rootPath: string;
+  projectId: string;
+  projectTitle: string;
+}
+
+type ChatHistoryOperationResult =
+  | { ok: true }
+  | { ok: false; error: unknown };
+
+interface ChatHistoryLoadResult {
+  target: ChatHistoryTarget;
+  messages: ChatMessage[];
+  loadError?: unknown;
+  seedSaveError?: unknown;
+}
+
+interface ChatHistoryCoordinator {
+  load(target: ChatHistoryTarget): Promise<ChatHistoryLoadResult>;
+  queueSave(
+    target: ChatHistoryTarget,
+    messages: readonly ChatMessage[],
+  ): Promise<ChatHistoryOperationResult>;
+  flush(): Promise<void>;
+  reset(
+    target: ChatHistoryTarget,
+    messages: readonly ChatMessage[],
+  ): Promise<ChatHistoryOperationResult>;
+}
+```
+
+`load`は保存済み履歴、またはProject名を含むgreetingを必ず返す。load自体の失敗と、空履歴をgreetingで初期保存する処理の失敗は別fieldで返し、呼出元が既存の通知文言を選べるようにする。`queueSave`と`reset`はrejectを外へ残さず判別可能な結果を返す。これにより、UIが結果を意図的に処理しつつ、未処理のPromise rejectionを発生させない。
+
 契約:
 
 1. saveは呼出順に直列化する。
@@ -135,6 +171,8 @@ CoordinatorはSvelte readable storeとして公開し、外部から任意のobj
 6. clearは先行saveをflushしてからclearとgreeting saveを実行する。
 7. clear失敗時は呼出元がUI snapshotを復元できる。
 8. Gateway errorは正規化可能な結果として返し、Coordinatorからtoastを直接表示しない。
+9. reset中にProjectが切り替わった場合、旧Project用の成功通知、失敗rollback、load結果を新Sessionへ適用しない。
+10. `ChatHistoryTarget`は`ProjectSession`から生成し、active判定もroot pathとProject IDの両方で行う。
 
 会話履歴CoordinatorはProject JSON、Story Bible、Runtime Saveを読み書きしない。
 
@@ -296,6 +334,17 @@ refactor: extract assistant workspace
 - loadのactive Session検証を明示する。
 - resetのflush、clear、greeting saveを分離する。
 - 失敗時のUI rollbackを維持する。
+
+受け入れ条件:
+
+- 連続した履歴保存がqueue投入順に完了する。
+- 保存job作成後に元のmessageまたはSession参照を変更しても、保存内容と保存先は変化しない。
+- 1件の保存失敗後も次の保存が実行され、各結果を呼出元が個別に判別できる。
+- 空履歴はProject名を含むgreetingで初期化され、初期保存の失敗はload失敗と区別できる。
+- Project切替後に完了した旧Projectのload／reset結果が現在のAssistant Sessionを変更しない。
+- resetは先行saveの完了後にclear、greeting saveの順で実行する。
+- load、save、clear、seedの失敗でProject本体を変更せず、reset失敗時は現在Sessionに限りUI snapshotを復元する。
+- Gateway interface、Project JSON、Story Bible、Runtime Saveの形式を変更しない。
 
 テスト:
 

@@ -23,8 +23,6 @@
   import {
     buildAiConversationContext,
     createChatMessage,
-    createConversationGreeting,
-    trimChatHistory,
   } from "./lib/ai/conversation";
   import {
     createAiFailureRecovery,
@@ -53,6 +51,11 @@
   } from "./lib/ai/types";
   import { createAssistantSessionCoordinator } from "./lib/assistant/assistant-session";
   import type { AssistantWorkspaceActions } from "./lib/assistant/assistant-workspace";
+  import {
+    createChatHistoryCoordinator,
+    createChatHistoryTarget,
+    isChatHistoryTargetActive,
+  } from "./lib/assistant/chat-history-coordinator";
   import {
     applyStoryBibleCommand,
     createEmptyStoryBible,
@@ -130,6 +133,7 @@
   const studioCapabilities = getStudioCapabilities(gateway.native);
   const draftTransition = createDraftTransitionCoordinator();
   const assistantSession = createAssistantSessionCoordinator();
+  const chatHistory = createChatHistoryCoordinator(gateway);
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -163,7 +167,6 @@
   let buildWarningsAcknowledged = false;
 
   let aiConfig = loadAiConfig();
-  let chatSaveChain: Promise<void> = Promise.resolve();
   let showAiSettings = false;
   let aiSettingsBusy = false;
   let aiSettingsError = "";
@@ -800,23 +803,18 @@
     const previousState = assistantSession.snapshot();
     const resetMessages = assistantSession.resetForProject(project.title);
     if (!activeSession) return;
+    const target = createChatHistoryTarget(activeSession);
 
     assistantSession.setChatHistoryBusy(true);
     try {
-      await chatSaveChain.catch(() => undefined);
-      await gateway.clearChatHistory({
-        rootPath: activeSession.rootPath,
-        projectId: activeSession.project.id,
-      });
-      await gateway.saveChatHistory({
-        rootPath: activeSession.rootPath,
-        projectId: activeSession.project.id,
-        messages: resetMessages,
-      });
-      notify("AI会話履歴をリセットしました。", "success");
-    } catch (error) {
-      assistantSession.restore(previousState);
-      notify(normalizeProjectError(error).message, "error");
+      const result = await chatHistory.reset(target, resetMessages);
+      if (!isChatHistoryTargetActive(target, session)) return;
+      if (result.ok) {
+        notify("AI会話履歴をリセットしました。", "success");
+      } else {
+        assistantSession.restore(previousState);
+        notify(normalizeProjectError(result.error).message, "error");
+      }
     } finally {
       assistantSession.setChatHistoryBusy(false);
     }
@@ -1284,24 +1282,21 @@
   }
 
   async function restoreChatHistory(nextSession: ProjectSession): Promise<void> {
-    try {
-      const restored = await gateway.loadChatHistory({
-        rootPath: nextSession.rootPath,
-        projectId: nextSession.project.id,
-      });
-      if (restored.length > 0) {
-        assistantSession.setMessages(restored);
-        return;
-      }
-      const greeting = createConversationGreeting(nextSession.project.title);
-      assistantSession.setMessages([greeting]);
-      queueChatHistorySave(nextSession, [greeting]);
-      await chatSaveChain;
-    } catch (error) {
-      assistantSession.setMessages([
-        createConversationGreeting(nextSession.project.title),
-      ]);
-      notify(`AI会話履歴を復元できませんでした。${normalizeProjectError(error).message}`, "error");
+    const target = createChatHistoryTarget(nextSession);
+    const result = await chatHistory.load(target);
+    if (!isChatHistoryTargetActive(result.target, session)) return;
+
+    assistantSession.setMessages(result.messages);
+    if (result.loadError) {
+      notify(
+        `AI会話履歴を復元できませんでした。${normalizeProjectError(result.loadError).message}`,
+        "error",
+      );
+    } else if (result.seedSaveError) {
+      notify(
+        `AI会話履歴を保存できませんでした。${normalizeProjectError(result.seedSaveError).message}`,
+        "error",
+      );
     }
   }
 
@@ -1314,18 +1309,15 @@
     targetSession: ProjectSession,
     nextMessages: ChatMessage[],
   ): void {
-    const snapshot = trimChatHistory(nextMessages);
-    chatSaveChain = chatSaveChain
-      .catch(() => undefined)
-      .then(() =>
-        gateway.saveChatHistory({
-          rootPath: targetSession.rootPath,
-          projectId: targetSession.project.id,
-          messages: snapshot,
-        }),
-      )
-      .catch((error) => {
-        notify(`AI会話履歴を保存できませんでした。${normalizeProjectError(error).message}`, "error");
+    void chatHistory
+      .queueSave(createChatHistoryTarget(targetSession), nextMessages)
+      .then((result) => {
+        if (!result.ok) {
+          notify(
+            `AI会話履歴を保存できませんでした。${normalizeProjectError(result.error).message}`,
+            "error",
+          );
+        }
       });
   }
 
