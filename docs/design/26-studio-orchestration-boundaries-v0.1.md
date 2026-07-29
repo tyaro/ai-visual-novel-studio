@@ -46,6 +46,20 @@
 
 後続候補はM14D-1A完了後に行数、依存、回帰リスクを再監査してIssue化する。
 
+### M14D-1B Draft transition coordinator
+
+M14D-1A後の再監査では、Project session分割がautosave、Story Bible、Chat履歴、Buildへ連鎖する一方、Draft Guardは次だけで自己完結していた。
+
+- active guard
+- pending transition
+- resolution busy
+- request
+- Apply and continue
+- Discard and continue
+- Stay
+
+これを`lib/editor/draft-transition-coordinator.ts`へSvelte readable storeとして分離する。
+
 ## 4. Asset Library Component境界
 
 `AssetLibrary.svelte`は次を受け取る。
@@ -144,3 +158,48 @@ M14D-1Aではvisual regressionを避けるため、Asset Libraryの既存global 
 - Project切替時に古い表示名draftが残らない。
 - pure presentation logicへunit testがある。
 - `pnpm check`、`pnpm test`、`pnpm build`が成功する。
+
+## 10. Draft transition coordinator境界
+
+Coordinator state:
+
+```ts
+interface DraftTransitionCoordinatorState {
+  activeGuard: EditorDraftGuard | null;
+  pending: {
+    guard: EditorDraftGuard;
+    proceed: DraftTransition;
+  } | null;
+  busy: boolean;
+}
+```
+
+公開操作:
+
+- `setGuard(guard)`
+- `request(proceed)`
+- `applyAndContinue()`
+- `discardAndContinue()`
+- `stay()`
+- `clear()`
+
+契約:
+
+- dirtyでないguardはmodalを開かず即時に`proceed`する。
+- dirty guardはpendingへ保存し、同時に2件目を受け付けない。
+- Applyは`canApply`かつ`guard.apply()`成功時だけ続行する。
+- Apply失敗時はpendingを維持し、busyだけ解除する。
+- Discardは`guard.discard()`後に続行する。
+- Stayはdraftへ触れずpendingだけを閉じる。
+- proceed完了または失敗後にbusyを必ず解除する。
+- Project session切替時の`clear`はactiveとpendingを破棄する。
+
+`StudioApp`はCoordinatorを購読し、window close判定と`DraftGuardModal`表示へ状態を渡す。Editor Componentから受け取るguardの内容、Project Command、autosave処理は変更しない。
+
+M14D-1B受け入れ条件:
+
+- active／pending／busyの個別stateが`StudioApp`から除かれる。
+- Apply／Discard／Stayの解決実装がCoordinatorへ移る。
+- 既存のmode変更、Project置換、検索結果遷移、window closeが同じ`request`を使う。
+- Apply、Apply失敗、Discard、Stay、重複request、proceed失敗へunit testがある。
+- 実画面でdraft保持、Apply移動、Discard移動、Escape stayを確認できる。

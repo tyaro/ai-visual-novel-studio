@@ -86,10 +86,9 @@
   import { sampleProject } from "./lib/domain/sample-project";
   import type { Asset, AssetType, Project } from "./lib/domain/types";
   import {
-    runDraftTransition,
-    type DraftTransition,
     type EditorDraftGuard,
   } from "./lib/editor/draft-guard";
+  import { createDraftTransitionCoordinator } from "./lib/editor/draft-transition-coordinator";
   import {
     createStudioEditHistory,
     createStudioSnapshot,
@@ -132,6 +131,7 @@
   const gateway = createProjectGateway();
   const aiGateway = createAiGateway();
   const studioCapabilities = getStudioCapabilities(gateway.native);
+  const draftTransition = createDraftTransitionCoordinator();
 
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
@@ -202,12 +202,6 @@
   let scenePreviewRequestId = 0;
   let runtimePreviewed = false;
   let projectSearchVisible = false;
-  let activeDraftGuard: EditorDraftGuard | null = null;
-  let pendingDraftTransition: {
-    guard: EditorDraftGuard;
-    proceed: DraftTransition;
-  } | null = null;
-  let draftTransitionBusy = false;
   let allowWindowClose = false;
   let workspaceViewMode: WorkspaceViewMode = "split";
   let assetsCollapsed = false;
@@ -245,7 +239,7 @@
   onMount(() => {
     if (aiGateway.native) void refreshCredentialState();
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!activeDraftGuard?.dirty) return;
+      if (!$draftTransition.activeGuard?.dirty) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -256,9 +250,9 @@
     if (gateway.native) {
       void getCurrentWindow()
         .onCloseRequested((event) => {
-          if (allowWindowClose || !activeDraftGuard?.dirty) return;
+          if (allowWindowClose || !$draftTransition.activeGuard?.dirty) return;
           event.preventDefault();
-          requestDraftTransition(closeWindowAfterDraftResolution);
+          draftTransition.request(closeWindowAfterDraftResolution);
         })
         .then((unlisten) => {
           if (disposed) unlisten();
@@ -274,7 +268,7 @@
   });
 
   function openNewProjectModal(): void {
-    requestDraftTransition(showNewProjectModal);
+    draftTransition.request(showNewProjectModal);
   }
 
   function showNewProjectModal(): void {
@@ -314,7 +308,7 @@
   }
 
   function openExistingProject(): void {
-    requestDraftTransition(openExistingProjectAfterDraft);
+    draftTransition.request(openExistingProjectAfterDraft);
   }
 
   async function openExistingProjectAfterDraft(): Promise<void> {
@@ -359,7 +353,7 @@
   }
 
   function openBuildModal(): void {
-    requestDraftTransition(showBuildModal);
+    draftTransition.request(showBuildModal);
   }
 
   function showBuildModal(): void {
@@ -428,7 +422,7 @@
   }
 
   function recoverAutosave(): void {
-    requestDraftTransition(recoverAutosaveAfterDraft);
+    draftTransition.request(recoverAutosaveAfterDraft);
   }
 
   async function recoverAutosaveAfterDraft(): Promise<void> {
@@ -893,27 +887,13 @@
   }
 
   function handleDraftGuardChange(guard: EditorDraftGuard | null): void {
-    activeDraftGuard = guard;
-  }
-
-  function requestDraftTransition(proceed: DraftTransition): void {
-    if (pendingDraftTransition || draftTransitionBusy) return;
-    runDraftTransition(
-      activeDraftGuard,
-      proceed,
-      (guard, guardedProceed) => {
-        pendingDraftTransition = {
-          guard,
-          proceed: guardedProceed,
-        };
-      },
-    );
+    draftTransition.setGuard(guard);
   }
 
   function changeEditorMode(nextMode: typeof editorMode): void {
     if (nextMode === editorMode) return;
-    requestDraftTransition(() => {
-      activeDraftGuard = null;
+    draftTransition.request(() => {
+      draftTransition.setGuard(null);
       editorFocus = null;
       editorMode = nextMode;
     });
@@ -922,8 +902,8 @@
   function openCompletionGuide(
     workflowId: Extract<GuidedWorkflowId, "protagonist" | "openingScene">,
   ): void {
-    requestDraftTransition(() => {
-      activeDraftGuard = null;
+    draftTransition.request(() => {
+      draftTransition.setGuard(null);
       editorFocus = null;
       editorMode = "chat";
       beginGuidedWorkflow(workflowId);
@@ -953,8 +933,8 @@
         startSceneId &&
         project.story.scenes.some((scene) => scene.id === startSceneId)
       ) {
-        requestDraftTransition(() => {
-          activeDraftGuard = null;
+        draftTransition.request(() => {
+          draftTransition.setGuard(null);
           editorFocus = { mode: "story", sceneId: startSceneId };
           editorMode = "story";
           editorRevision += 1;
@@ -992,54 +972,18 @@
   }
 
   function openProjectSearch(): void {
-    if (pendingDraftTransition || draftTransitionBusy) return;
+    if ($draftTransition.pending || $draftTransition.busy) return;
     projectSearchVisible = true;
   }
 
   function selectProjectSearchResult(result: ProjectSearchResult): void {
     projectSearchVisible = false;
-    requestDraftTransition(() => {
-      activeDraftGuard = null;
+    draftTransition.request(() => {
+      draftTransition.setGuard(null);
       editorFocus = result.target;
       editorMode = result.target.mode;
       editorRevision += 1;
     });
-  }
-
-  async function applyAndContinueDraftTransition(): Promise<void> {
-    const pending = pendingDraftTransition;
-    if (!pending || draftTransitionBusy || !pending.guard.canApply) return;
-    draftTransitionBusy = true;
-    if (!pending.guard.apply()) {
-      draftTransitionBusy = false;
-      return;
-    }
-    await finishDraftTransition(pending);
-  }
-
-  async function discardAndContinueDraftTransition(): Promise<void> {
-    const pending = pendingDraftTransition;
-    if (!pending || draftTransitionBusy) return;
-    draftTransitionBusy = true;
-    pending.guard.discard();
-    await finishDraftTransition(pending);
-  }
-
-  function stayWithDraft(): void {
-    if (draftTransitionBusy) return;
-    pendingDraftTransition = null;
-  }
-
-  async function finishDraftTransition(
-    pending: NonNullable<typeof pendingDraftTransition>,
-  ): Promise<void> {
-    pendingDraftTransition = null;
-    activeDraftGuard = null;
-    try {
-      await pending.proceed();
-    } finally {
-      draftTransitionBusy = false;
-    }
   }
 
   async function closeWindowAfterDraftResolution(): Promise<void> {
@@ -1124,7 +1068,7 @@
       result.bible,
     );
     if (!applied) return false;
-    activeDraftGuard = null;
+    draftTransition.setGuard(null);
     editorFocus = {
       mode: "story",
       sceneId: command.payload.duplicateSceneId,
@@ -1150,7 +1094,7 @@
       result.project,
     );
     if (!applied) return false;
-    activeDraftGuard = null;
+    draftTransition.setGuard(null);
     editorFocus = {
       mode: "story",
       sceneId: command.payload.sceneId,
@@ -1206,7 +1150,7 @@
   }
 
   function undoLastEdit(): void {
-    requestDraftTransition(performUndoLastEdit);
+    draftTransition.request(performUndoLastEdit);
   }
 
   function performUndoLastEdit(): void {
@@ -1219,7 +1163,7 @@
   }
 
   function redoLastEdit(): void {
-    requestDraftTransition(performRedoLastEdit);
+    draftTransition.request(performRedoLastEdit);
   }
 
   function performRedoLastEdit(): void {
@@ -1298,8 +1242,7 @@
 
   async function activateSession(nextSession: ProjectSession): Promise<void> {
     if (autosaveTimer) clearTimeout(autosaveTimer);
-    activeDraftGuard = null;
-    pendingDraftTransition = null;
+    draftTransition.clear();
     editorFocus = null;
     projectSearchVisible = false;
     session = nextSession;
@@ -1995,7 +1938,7 @@
                 : ""}
               oncommand={handleStoryBibleCommand}
               onguardchange={handleDraftGuardChange}
-              onrequesttransition={requestDraftTransition}
+              onrequesttransition={draftTransition.request}
             />
           {/key}
         {:else if editorMode === "characters"}
@@ -2007,7 +1950,7 @@
                 : ""}
               oncommand={handleProjectCommand}
               onguardchange={handleDraftGuardChange}
-              onrequesttransition={requestDraftTransition}
+              onrequesttransition={draftTransition.request}
             />
           {/key}
         {:else if editorMode === "story"}
@@ -2026,7 +1969,7 @@
               onduplicatenode={handleDuplicateNode}
               onpreviewscene={handleScenePreview}
               onguardchange={handleDraftGuardChange}
-              onrequesttransition={requestDraftTransition}
+              onrequesttransition={draftTransition.request}
             />
           {/key}
         {:else if editorMode === "branches"}
@@ -2040,7 +1983,7 @@
                 : ""}
               oncommand={handleProjectCommand}
               onguardchange={handleDraftGuardChange}
-              onrequesttransition={requestDraftTransition}
+              onrequesttransition={draftTransition.request}
             />
           {/key}
         {:else}
@@ -2120,13 +2063,13 @@
 />
 
 <DraftGuardModal
-  visible={pendingDraftTransition !== null}
-  label={pendingDraftTransition?.guard.label ?? ""}
-  canApply={pendingDraftTransition?.guard.canApply ?? false}
-  busy={draftTransitionBusy}
-  onapply={() => void applyAndContinueDraftTransition()}
-  ondiscard={() => void discardAndContinueDraftTransition()}
-  onstay={stayWithDraft}
+  visible={$draftTransition.pending !== null}
+  label={$draftTransition.pending?.guard.label ?? ""}
+  canApply={$draftTransition.pending?.guard.canApply ?? false}
+  busy={$draftTransition.busy}
+  onapply={() => void draftTransition.applyAndContinue()}
+  ondiscard={() => void draftTransition.discardAndContinue()}
+  onstay={draftTransition.stay}
 />
 
 <ProjectSearchModal
