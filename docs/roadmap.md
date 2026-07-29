@@ -99,7 +99,7 @@
 ## M13: 演出・AI拡張
 
 - [x] Stage Node、SE、背景・BGM制御
-- [ ] 複数立ち絵、立ち位置、表示・退場
+- [x] 複数立ち絵、立ち位置、表情変更、表示・退場
 - [ ] フェード、待機、Auto / Skip連携
 - [x] Runtime Save version 2での演出状態復元
 - [ ] Story Bibleの選択的AIコンテキスト

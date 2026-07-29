@@ -122,7 +122,24 @@ export type StageAction =
   | { type: "background.set"; assetId: AssetId | null }
   | { type: "bgm.play"; assetId: AssetId }
   | { type: "bgm.stop" }
-  | { type: "se.play"; assetId: AssetId };
+  | { type: "se.play"; assetId: AssetId }
+  | {
+      type: "portrait.show";
+      characterId: CharacterId;
+      expression: string;
+      position: PortraitPosition;
+    }
+  | { type: "portrait.hide"; characterId: CharacterId }
+  | {
+      type: "portrait.move";
+      characterId: CharacterId;
+      position: PortraitPosition;
+    }
+  | {
+      type: "portrait.expression";
+      characterId: CharacterId;
+      expression: string;
+    };
 
 export interface StageNode extends BaseStoryNode {
   type: "stage";
@@ -182,6 +199,15 @@ export interface RuntimeState {
 export interface RuntimePresentationState {
   backgroundAssetId?: AssetId;
   bgmAssetId?: AssetId;
+  portraits?: RuntimePortraitState[];
+}
+
+export type PortraitPosition = "left" | "center" | "right";
+
+export interface RuntimePortraitState {
+  characterId: CharacterId;
+  expression: string;
+  position: PortraitPosition;
 }
 
 export interface RuntimeHistoryEntry {

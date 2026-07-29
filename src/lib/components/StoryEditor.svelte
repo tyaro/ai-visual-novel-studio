@@ -7,6 +7,7 @@
   } from "../domain/commands";
   import type {
     Choice,
+    PortraitPosition,
     Project,
     Scene,
     StageAction,
@@ -72,6 +73,9 @@
   $: bgmAssets = project.assets.filter((asset) => asset.type === "bgm");
   $: voiceAssets = project.assets.filter((asset) => asset.type === "voice");
   $: seAssets = project.assets.filter((asset) => asset.type === "se");
+  $: portraitCharacters = project.characters.filter(
+    (character) => character.portraits.length > 0,
+  );
   $: draftDirty = !normalizedDraftsEqual(baseline, draft, normalizeScene);
   $: draftCanApply = canApplyScene(draft, project);
   $: onguardchange(
@@ -506,8 +510,111 @@
           ? { type, assetId: bgmAssets[0]?.id ?? "" }
           : type === "se.play"
             ? { type, assetId: seAssets[0]?.id ?? "" }
-            : { type: "bgm.stop" };
+            : type === "portrait.show"
+              ? {
+                  type,
+                  characterId: portraitCharacters[0]?.id ?? "",
+                  expression:
+                    portraitCharacters[0]?.portraits[0]?.expression ?? "",
+                  position: "center",
+                }
+              : type === "portrait.hide"
+                ? {
+                    type,
+                    characterId: project.characters[0]?.id ?? "",
+                  }
+                : type === "portrait.move"
+                  ? {
+                      type,
+                      characterId: project.characters[0]?.id ?? "",
+                      position: "center",
+                    }
+                  : type === "portrait.expression"
+                    ? {
+                        type,
+                        characterId: portraitCharacters[0]?.id ?? "",
+                        expression:
+                          portraitCharacters[0]?.portraits[0]?.expression ??
+                          "",
+                      }
+                    : { type: "bgm.stop" };
     updateSelectedNode({ ...node, action });
+  }
+
+  function updatePortraitStageCharacter(
+    node: Extract<StoryNode, { type: "stage" }>,
+    characterId: string,
+  ): void {
+    const action = node.action;
+    if (
+      action.type === "portrait.show" ||
+      action.type === "portrait.expression"
+    ) {
+      const expression =
+        project.characters.find(
+          (character) => character.id === characterId,
+        )?.portraits[0]?.expression ?? "";
+      updateSelectedNode({
+        ...node,
+        action: { ...action, characterId, expression },
+      });
+    } else if (
+      action.type === "portrait.hide" ||
+      action.type === "portrait.move"
+    ) {
+      updateSelectedNode({
+        ...node,
+        action: { ...action, characterId },
+      });
+    }
+  }
+
+  function portraitExpressions(characterId: string): string[] {
+    return (
+      project.characters
+        .find((character) => character.id === characterId)
+        ?.portraits.map((portrait) => portrait.expression) ?? []
+    );
+  }
+
+  function updatePortraitStageExpression(
+    node: Extract<StoryNode, { type: "stage" }>,
+    expression: string,
+  ): void {
+    if (
+      node.action.type !== "portrait.show" &&
+      node.action.type !== "portrait.expression"
+    ) {
+      return;
+    }
+    updateSelectedNode({
+      ...node,
+      action: { ...node.action, expression },
+    });
+  }
+
+  function updatePortraitStagePosition(
+    node: Extract<StoryNode, { type: "stage" }>,
+    position: PortraitPosition,
+  ): void {
+    if (
+      node.action.type !== "portrait.show" &&
+      node.action.type !== "portrait.move"
+    ) {
+      return;
+    }
+    updateSelectedNode({
+      ...node,
+      action: { ...node.action, position },
+    });
+  }
+
+  function portraitPositionLabel(position: PortraitPosition): string {
+    return position === "left"
+      ? "左"
+      : position === "center"
+        ? "中央"
+        : "右";
   }
 
   function nodeSummary(node: StoryNode): string {
@@ -542,8 +649,24 @@
         return `BGM: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
       }
       if (action.type === "bgm.stop") return "BGMを停止";
-      const assetId = action.assetId;
-      return `SE: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
+      if (action.type === "se.play") {
+        const assetId = action.assetId;
+        return `SE: ${project.assets.find((asset) => asset.id === assetId)?.name ?? "未登録"}`;
+      }
+      const character =
+        project.characters.find(
+          (candidate) => candidate.id === action.characterId,
+        )?.name ?? "未登録";
+      if (action.type === "portrait.show") {
+        return `立ち絵表示: ${character} / ${action.expression} / ${portraitPositionLabel(action.position)}`;
+      }
+      if (action.type === "portrait.hide") {
+        return `立ち絵退場: ${character}`;
+      }
+      if (action.type === "portrait.move") {
+        return `立ち絵移動: ${character} / ${portraitPositionLabel(action.position)}`;
+      }
+      return `立ち絵表情: ${character} / ${action.expression}`;
     }
     return node.endingName || "エンディング";
   }
@@ -850,6 +973,10 @@
                   <option value="bgm.play" disabled={!bgmAssets.length}>BGMを開始・変更</option>
                   <option value="bgm.stop">BGMを停止</option>
                   <option value="se.play" disabled={!seAssets.length}>SEを再生</option>
+                  <option value="portrait.show" disabled={!portraitCharacters.length}>立ち絵を表示</option>
+                  <option value="portrait.hide" disabled={!project.characters.length}>立ち絵を退場</option>
+                  <option value="portrait.move" disabled={!project.characters.length}>立ち絵を移動</option>
+                  <option value="portrait.expression" disabled={!portraitCharacters.length}>立ち絵の表情を変更</option>
                 </select>
               </label>
               {#if selectedNode.action.type === "background.set"}
@@ -909,6 +1036,64 @@
                   </select>
                   {#if !seAssets.length}<small>SE Assetを取り込んでください。</small>{/if}
                 </label>
+              {:else if selectedNode.action.type === "portrait.show" || selectedNode.action.type === "portrait.expression" || selectedNode.action.type === "portrait.hide" || selectedNode.action.type === "portrait.move"}
+                <label>キャラクター
+                  <select
+                    value={selectedNode.action.characterId}
+                    onchange={(event) =>
+                      updatePortraitStageCharacter(
+                        selectedNode,
+                        event.currentTarget.value,
+                      )}
+                    disabled={!project.characters.length}
+                  >
+                    {#each (selectedNode.action.type === "portrait.show" || selectedNode.action.type === "portrait.expression" ? portraitCharacters : project.characters) as character}
+                      <option value={character.id}>{character.name}</option>
+                    {/each}
+                  </select>
+                  {#if !project.characters.length}
+                    <small>先にキャラクターを作成してください。</small>
+                  {:else if (selectedNode.action.type === "portrait.show" || selectedNode.action.type === "portrait.expression") && !portraitCharacters.length}
+                    <small>表情と立ち絵Assetを登録したキャラクターが必要です。</small>
+                  {/if}
+                </label>
+                {#if selectedNode.action.type === "portrait.show" || selectedNode.action.type === "portrait.expression"}
+                  <label>表情
+                    <select
+                      value={selectedNode.action.expression}
+                      onchange={(event) =>
+                        updatePortraitStageExpression(
+                          selectedNode,
+                          event.currentTarget.value,
+                        )}
+                      disabled={!portraitExpressions(selectedNode.action.characterId).length}
+                    >
+                      {#each portraitExpressions(selectedNode.action.characterId) as expression}
+                        <option value={expression}>{expression}</option>
+                      {/each}
+                    </select>
+                    {#if !portraitExpressions(selectedNode.action.characterId).length}
+                      <small>このキャラクターには表情が登録されていません。</small>
+                    {/if}
+                  </label>
+                {/if}
+                {#if selectedNode.action.type === "portrait.show" || selectedNode.action.type === "portrait.move"}
+                  <label>表示位置
+                    <select
+                      value={selectedNode.action.position}
+                      onchange={(event) =>
+                        updatePortraitStagePosition(
+                          selectedNode,
+                          event.currentTarget.value as PortraitPosition,
+                        )}
+                    >
+                      <option value="left">左</option>
+                      <option value="center">中央</option>
+                      <option value="right">右</option>
+                    </select>
+                  </label>
+                {/if}
+                <p class="hint">最初の立ち絵演出から明示管理へ切り替わります。対象が未表示の退場・移動・表情変更も安全に次へ進みます。</p>
               {/if}
               <p class="hint">Runtimeはこの演出を一度処理してから次のNodeへ進みます。</p>
             {:else if selectedNode.type === "end"}

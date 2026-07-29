@@ -1,7 +1,9 @@
 import type {
   Choice,
   ConditionExpression,
+  PortraitPosition,
   Project,
+  RuntimePortraitState,
   RuntimeState,
   Scene,
   StageAction,
@@ -158,6 +160,10 @@ export function getRuntimeFrame(
   }
   if (!Number.isInteger(state.nodeIndex) || state.nodeIndex < 0) {
     return failure("NODE_INVALID", "RuntimeのNode位置が不正です。");
+  }
+
+  if (state.nodeIndex > scene.nodes.length) {
+    return failure("NODE_INVALID", "RuntimeのNode位置がSceneの範囲外です。");
   }
 
   const node = scene.nodes[state.nodeIndex];
@@ -324,6 +330,16 @@ export function completeRuntimeStage(
     state.presentation.bgmAssetId = action.assetId;
   } else if (action.type === "bgm.stop") {
     delete state.presentation.bgmAssetId;
+  } else if (
+    action.type === "portrait.show" ||
+    action.type === "portrait.hide" ||
+    action.type === "portrait.move" ||
+    action.type === "portrait.expression"
+  ) {
+    state.presentation.portraits = applyPortraitStageAction(
+      state.presentation.portraits,
+      action,
+    );
   }
   state.nodeIndex += 1;
   return settleAutomaticNodes(project, state);
@@ -412,6 +428,43 @@ function validateStageAction(
   action: StageAction,
 ): RuntimeResult<void> {
   if (action.type === "bgm.stop") return success(undefined);
+  if (
+    action.type === "portrait.show" ||
+    action.type === "portrait.hide" ||
+    action.type === "portrait.move" ||
+    action.type === "portrait.expression"
+  ) {
+    if (!action.characterId.trim()) {
+      return failure("NODE_INVALID", "立ち絵演出のキャラクターIDが空です。");
+    }
+    const character = project.characters.find(
+      (candidate) => candidate.id === action.characterId,
+    );
+    if (!character) {
+      return failure(
+        "NODE_INVALID",
+        "立ち絵演出が参照するキャラクターが存在しません。",
+      );
+    }
+    if (
+      (action.type === "portrait.show" ||
+        action.type === "portrait.expression") &&
+      !hasRegisteredPortrait(project, character.id, action.expression)
+    ) {
+      return failure(
+        "NODE_INVALID",
+        "立ち絵演出が参照する表情またはアセットが存在しません。",
+      );
+    }
+    if (
+      (action.type === "portrait.show" ||
+        action.type === "portrait.move") &&
+      !isPortraitPosition(action.position)
+    ) {
+      return failure("NODE_INVALID", "立ち絵演出の表示位置が不正です。");
+    }
+    return success(undefined);
+  }
   if (action.type === "background.set" && action.assetId === null) {
     return success(undefined);
   }
@@ -591,6 +644,37 @@ function validateRuntimePresentation(
       "セーブデータのBGMアセットが存在しないか、種別が一致しません。",
     );
   }
+  if (presentation.portraits !== undefined) {
+    if (
+      !Array.isArray(presentation.portraits) ||
+      presentation.portraits.length > 3
+    ) {
+      return failure("NODE_INVALID", "セーブデータの立ち絵状態が不正です。");
+    }
+    const characterIds = new Set<string>();
+    const positions = new Set<PortraitPosition>();
+    for (const portrait of presentation.portraits) {
+      if (
+        !portrait.characterId.trim() ||
+        !portrait.expression.trim() ||
+        !isPortraitPosition(portrait.position) ||
+        characterIds.has(portrait.characterId) ||
+        positions.has(portrait.position) ||
+        !hasRegisteredPortrait(
+          project,
+          portrait.characterId,
+          portrait.expression,
+        )
+      ) {
+        return failure(
+          "NODE_INVALID",
+          "セーブデータの立ち絵参照または配置が不正です。",
+        );
+      }
+      characterIds.add(portrait.characterId);
+      positions.add(portrait.position);
+    }
+  }
   return success(undefined);
 }
 
@@ -606,6 +690,77 @@ function presentationForScene(
       : {}),
     ...(scene.bgmAssetId ? { bgmAssetId: scene.bgmAssetId } : {}),
   };
+}
+
+function applyPortraitStageAction(
+  source: RuntimePortraitState[] | undefined,
+  action: Extract<StageAction, { type: `portrait.${string}` }>,
+): RuntimePortraitState[] {
+  let portraits = structuredClone(source ?? []);
+  if (action.type === "portrait.show") {
+    portraits = portraits.filter(
+      (portrait) =>
+        portrait.characterId !== action.characterId &&
+        portrait.position !== action.position,
+    );
+    portraits.push({
+      characterId: action.characterId,
+      expression: action.expression,
+      position: action.position,
+    });
+  } else if (action.type === "portrait.hide") {
+    portraits = portraits.filter(
+      (portrait) => portrait.characterId !== action.characterId,
+    );
+  } else if (action.type === "portrait.move") {
+    const target = portraits.find(
+      (portrait) => portrait.characterId === action.characterId,
+    );
+    if (target) {
+      portraits = portraits.filter(
+        (portrait) =>
+          portrait.characterId === action.characterId ||
+          portrait.position !== action.position,
+      );
+      target.position = action.position;
+    }
+  } else {
+    const target = portraits.find(
+      (portrait) => portrait.characterId === action.characterId,
+    );
+    if (target) target.expression = action.expression;
+  }
+  return portraits.sort(
+    (left, right) =>
+      portraitPositionRank(left.position) -
+      portraitPositionRank(right.position),
+  );
+}
+
+function hasRegisteredPortrait(
+  project: Project,
+  characterId: string,
+  expression: string,
+): boolean {
+  if (!expression.trim()) return false;
+  const portrait = project.characters
+    .find((character) => character.id === characterId)
+    ?.portraits.find((candidate) => candidate.expression === expression);
+  return Boolean(
+    portrait &&
+      project.assets.some(
+        (asset) =>
+          asset.id === portrait.assetId && asset.type === "character",
+      ),
+  );
+}
+
+function isPortraitPosition(input: unknown): input is PortraitPosition {
+  return input === "left" || input === "center" || input === "right";
+}
+
+function portraitPositionRank(position: PortraitPosition): number {
+  return position === "left" ? 0 : position === "center" ? 1 : 2;
 }
 
 function findScene(project: Project, sceneId: string): Scene | undefined {

@@ -204,6 +204,40 @@ pub enum StageAction {
     BgmStop {},
     #[serde(rename = "se.play")]
     SePlay { asset_id: String },
+    #[serde(rename = "portrait.show")]
+    PortraitShow {
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        character_id: String,
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        expression: String,
+        position: PortraitPosition,
+    },
+    #[serde(rename = "portrait.hide")]
+    PortraitHide {
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        character_id: String,
+    },
+    #[serde(rename = "portrait.move")]
+    PortraitMove {
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        character_id: String,
+        position: PortraitPosition,
+    },
+    #[serde(rename = "portrait.expression")]
+    PortraitExpression {
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        character_id: String,
+        #[schemars(length(min = 1), regex(pattern = r"\S"))]
+        expression: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PortraitPosition {
+    Left,
+    Center,
+    Right,
 }
 
 fn deserialize_required_nullable<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -336,12 +370,22 @@ pub struct RuntimeState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimePresentationState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_asset_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bgm_asset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portraits: Option<Vec<RuntimePortraitState>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimePortraitState {
+    pub character_id: String,
+    pub expression: String,
+    pub position: PortraitPosition,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -577,6 +621,26 @@ pub fn validate_project(project: &Project) -> Result<(), Vec<String>> {
                     StageAction::SePlay { asset_id } => {
                         validate_asset_reference(project, asset_id, AssetType::Se, &mut errors);
                     }
+                    StageAction::PortraitShow {
+                        character_id,
+                        expression,
+                        ..
+                    }
+                    | StageAction::PortraitExpression {
+                        character_id,
+                        expression,
+                    } => {
+                        validate_stage_portrait_expression(
+                            project,
+                            character_id,
+                            expression,
+                            &mut errors,
+                        );
+                    }
+                    StageAction::PortraitHide { character_id }
+                    | StageAction::PortraitMove { character_id, .. } => {
+                        validate_stage_portrait_character(project, character_id, &mut errors);
+                    }
                     StageAction::BackgroundSet { asset_id: None } | StageAction::BgmStop {} => {}
                 },
                 StoryNode::Jump {
@@ -652,6 +716,59 @@ fn validate_asset_reference(
         Some(_) => errors.push(format!("Asset '{asset_id}' の種別が一致しません。")),
         None => errors.push(format!("Asset '{asset_id}' が存在しません。")),
     }
+}
+
+fn validate_stage_portrait_character(
+    project: &Project,
+    character_id: &str,
+    errors: &mut Vec<String>,
+) {
+    if character_id.trim().is_empty() {
+        errors.push("立ち絵StageのCharacter IDは必須です。".to_string());
+    } else if !project
+        .characters
+        .iter()
+        .any(|character| character.id == character_id)
+    {
+        errors.push(format!(
+            "立ち絵StageのCharacter '{character_id}' が存在しません。"
+        ));
+    }
+}
+
+fn validate_stage_portrait_expression(
+    project: &Project,
+    character_id: &str,
+    expression: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(character) = project
+        .characters
+        .iter()
+        .find(|character| character.id == character_id)
+    else {
+        validate_stage_portrait_character(project, character_id, errors);
+        return;
+    };
+    if expression.trim().is_empty() || expression.trim() != expression {
+        errors.push(format!(
+            "Character '{}' の立ち絵Stage表情は前後空白のない必須値です。",
+            character.id
+        ));
+        return;
+    }
+    let Some(portrait) = character
+        .portraits
+        .iter()
+        .find(|portrait| portrait.expression == expression)
+    else {
+        errors.push(format!(
+            "Character '{}' に立ち絵Stage表情 '{}' が登録されていません。",
+            character.id, expression
+        ));
+        return;
+    };
+    validate_asset_reference(project, &portrait.asset_id, AssetType::Character, errors);
 }
 
 fn validate_variable_reference(
@@ -1018,6 +1135,31 @@ mod tests {
 
     #[test]
     fn rejects_invalid_stage_action_shapes() {
+        for action in [
+            serde_json::json!({
+                "type": "portrait.show",
+                "characterId": "character-1",
+                "expression": "smile",
+                "position": "left"
+            }),
+            serde_json::json!({
+                "type": "portrait.hide",
+                "characterId": "character-1"
+            }),
+            serde_json::json!({
+                "type": "portrait.move",
+                "characterId": "character-1",
+                "position": "right"
+            }),
+            serde_json::json!({
+                "type": "portrait.expression",
+                "characterId": "character-1",
+                "expression": "smile"
+            }),
+        ] {
+            assert!(serde_json::from_value::<StageAction>(action).is_ok());
+        }
+
         assert!(serde_json::from_value::<StageAction>(serde_json::json!({
             "type": "bgm.stop",
             "assetId": "asset-bgm"
@@ -1031,6 +1173,137 @@ mod tests {
             "type": "se.play"
         }))
         .is_err());
+
+        for action in [
+            serde_json::json!({
+                "type": "portrait.show",
+                "characterId": "character-1",
+                "expression": "smile",
+                "position": "left",
+                "extra": true
+            }),
+            serde_json::json!({
+                "type": "portrait.hide",
+                "characterId": "character-1",
+                "position": "left"
+            }),
+            serde_json::json!({
+                "type": "portrait.move",
+                "characterId": "character-1"
+            }),
+            serde_json::json!({
+                "type": "portrait.expression",
+                "characterId": "character-1"
+            }),
+            serde_json::json!({
+                "type": "portrait.show",
+                "characterId": "character-1",
+                "expression": "smile",
+                "position": "foreground"
+            }),
+        ] {
+            assert!(serde_json::from_value::<StageAction>(action).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_portrait_stage_actions_and_exact_expressions() {
+        let mut project = Project::blank("テスト作品");
+        project.assets.push(character_asset("asset-smile"));
+        project.characters.push(Character {
+            id: "character-1".to_string(),
+            name: "あかり".to_string(),
+            role: CharacterRole::Heroine,
+            summary: String::new(),
+            traits: Vec::new(),
+            portraits: vec![CharacterPortrait {
+                expression: "smile".to_string(),
+                asset_id: "asset-smile".to_string(),
+            }],
+        });
+        project.story.start_scene_id = Some("scene-1".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-1".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![
+                StoryNode::Stage {
+                    id: "portrait-show".to_string(),
+                    action: StageAction::PortraitShow {
+                        character_id: "character-1".to_string(),
+                        expression: "smile".to_string(),
+                        position: PortraitPosition::Left,
+                    },
+                },
+                StoryNode::Stage {
+                    id: "portrait-move".to_string(),
+                    action: StageAction::PortraitMove {
+                        character_id: "character-1".to_string(),
+                        position: PortraitPosition::Center,
+                    },
+                },
+                StoryNode::Stage {
+                    id: "portrait-expression".to_string(),
+                    action: StageAction::PortraitExpression {
+                        character_id: "character-1".to_string(),
+                        expression: "smile".to_string(),
+                    },
+                },
+                StoryNode::Stage {
+                    id: "portrait-hide".to_string(),
+                    action: StageAction::PortraitHide {
+                        character_id: "character-1".to_string(),
+                    },
+                },
+            ],
+        });
+
+        assert!(validate_project(&project).is_ok());
+
+        if let StoryNode::Stage {
+            action: StageAction::PortraitShow { expression, .. },
+            ..
+        } = &mut project.story.scenes[0].nodes[0]
+        {
+            *expression = " smile ".to_string();
+        }
+        assert!(validate_project(&project).is_err());
+
+        if let StoryNode::Stage {
+            action: StageAction::PortraitShow { expression, .. },
+            ..
+        } = &mut project.story.scenes[0].nodes[0]
+        {
+            *expression = "missing".to_string();
+        }
+        assert!(validate_project(&project).is_err());
+
+        if let StoryNode::Stage {
+            action: StageAction::PortraitShow { expression, .. },
+            ..
+        } = &mut project.story.scenes[0].nodes[0]
+        {
+            *expression = "smile".to_string();
+        }
+        if let StoryNode::Stage {
+            action: StageAction::PortraitMove { character_id, .. },
+            ..
+        } = &mut project.story.scenes[0].nodes[1]
+        {
+            *character_id = "missing".to_string();
+        }
+        assert!(validate_project(&project).is_err());
+
+        if let StoryNode::Stage {
+            action: StageAction::PortraitMove { character_id, .. },
+            ..
+        } = &mut project.story.scenes[0].nodes[1]
+        {
+            *character_id = "character-1".to_string();
+        }
+        project.assets[0].asset_type = AssetType::Background;
+        assert!(validate_project(&project).is_err());
     }
 
     fn asset(id: &str, asset_type: AssetType, relative_path: &str) -> Asset {

@@ -30,6 +30,15 @@
     type RuntimePlaybackMode,
   } from "../runtime/playback";
   import {
+    captureRuntimeImageDecode,
+    createRuntimeImageDecodeState,
+    failRuntimeImageDecode,
+    hasRuntimeImageDecodeFailed,
+    loadRuntimeImageDecode,
+    resetRuntimeImageDecode,
+  } from "../runtime/image-decode";
+  import { resolveRuntimePortraits } from "../runtime/presentation";
+  import {
     canCommitRuntimeAsset,
     canCommitRuntimeStage,
     canCommitRuntimeStageAfterUpdate,
@@ -42,7 +51,7 @@
 
   export let project: Project;
 
-  const gateway = createGameRuntimeGateway();
+  const gateway = createGameRuntimeGateway(project);
   const playerSettingsGateway = createPlayerSettingsGateway();
   const pendingAssets = new Map<string, Promise<string>>();
   const stageExecutionGuard = new RuntimeStageExecutionGuard();
@@ -52,6 +61,7 @@
   let runtimeState: RuntimeState | null = null;
   let runtimeMessage = "Startを押して物語を始めてください。";
   let assetUrls: Record<string, string> = {};
+  let portraitDecodeState = createRuntimeImageDecodeState();
   let saveBusy = false;
   let saveSummaries: RuntimeSaveSummary[] = [];
   let runtimeLibraryTab: "save" | "load" | "backlog" | null = null;
@@ -95,17 +105,24 @@
     runtimeState?.presentation.backgroundAssetId,
   );
   $: bgmAsset = assetById(runtimeState?.presentation.bgmAssetId);
-  $: portraitAsset = resolvePortraitAsset();
   $: voiceAsset = frame?.type === "text" ? assetById(frame.voiceAssetId) : undefined;
   $: backgroundUrl = backgroundAsset ? assetUrls[backgroundAsset.id] : undefined;
   $: bgmUrl = bgmAsset ? assetUrls[bgmAsset.id] : undefined;
-  $: portraitUrl = portraitAsset ? assetUrls[portraitAsset.id] : undefined;
+  $: resolvedPortraits = resolveRuntimePortraits(
+    project,
+    runtimeState,
+    frame,
+  );
+  $: portraitAssets = resolvedPortraits.flatMap((portrait) => {
+    const asset = assetById(portrait.assetId);
+    return asset ? [asset] : [];
+  });
   $: voiceUrl = voiceAsset ? assetUrls[voiceAsset.id] : undefined;
   $: voicePlaybackKey =
     frame?.type === "text" && voiceUrl ? `${frame.nodeId}:${voiceUrl}` : "";
   $: void ensureAsset(backgroundAsset);
   $: void ensureAsset(bgmAsset);
-  $: void ensureAsset(portraitAsset);
+  $: for (const asset of portraitAssets) void ensureAsset(asset);
   $: void ensureAsset(voiceAsset);
   $: syncDisplayedText(frame);
   $: if (bgmElement) bgmElement.volume = playerSettings.bgmVolume;
@@ -631,28 +648,61 @@
     stageProcessing = true;
     try {
       const action = stageFrame.action;
-      if (action.type !== "bgm.stop" && action.assetId !== null) {
-        const asset = assetById(action.assetId);
+      if (
+        action.type === "background.set" ||
+        action.type === "bgm.play" ||
+        action.type === "se.play"
+      ) {
+        if (action.type === "background.set" && action.assetId === null) {
+          // Clearing the background is synchronous.
+        } else {
+          const asset = assetById(action.assetId ?? undefined);
+          if (!asset) {
+            warnStageIfCurrent(
+              generation,
+              key,
+              "演出アセットを利用できないため、演出を省略しました。",
+            );
+          } else {
+            try {
+              const url = await loadAssetUrl(asset);
+              if (action.type === "se.play") {
+                if (!stageEffectIsCurrent(generation, key)) {
+                  return;
+                }
+                await playSe(url, generation);
+              }
+            } catch {
+              warnStageIfCurrent(
+                generation,
+                key,
+                "音声または画像を利用できないため、演出を省略しました。",
+              );
+            }
+          }
+        }
+      } else if (
+        action.type === "portrait.show" ||
+        action.type === "portrait.expression"
+      ) {
+        const asset = portraitAssetForAction(
+          action.characterId,
+          action.expression,
+        );
         if (!asset) {
           warnStageIfCurrent(
             generation,
             key,
-            "演出アセットを利用できないため、演出を省略しました。",
+            "立ち絵を利用できないため、演出を省略しました。",
           );
         } else {
           try {
-            const url = await loadAssetUrl(asset);
-            if (action.type === "se.play") {
-              if (!stageEffectIsCurrent(generation, key)) {
-                return;
-              }
-              await playSe(url, generation);
-            }
+            await loadAssetUrl(asset);
           } catch {
             warnStageIfCurrent(
               generation,
               key,
-              "音声または画像を利用できないため、演出を省略しました。",
+              "立ち絵を読み込めないため、演出を省略しました。",
             );
           }
         }
@@ -738,6 +788,7 @@
     assetGeneration += 1;
     assetUrls = {};
     pendingAssets.clear();
+    portraitDecodeState = resetRuntimeImageDecode(portraitDecodeState);
   }
 
   async function playSe(
@@ -825,12 +876,15 @@
       "BGMを読み込めませんでした。物語は続行できます。";
   }
 
-  function resolvePortraitAsset(): Asset | undefined {
-    if (!speakerCharacter || frame?.type !== "text") return undefined;
-    const portrait =
-      speakerCharacter.portraits.find(
-        (candidate) => candidate.expression === frame.expression,
-      ) ?? speakerCharacter.portraits[0];
+  function portraitAssetForAction(
+    characterId: string,
+    expression: string,
+  ): Asset | undefined {
+    const portrait = project.characters
+      .find((character) => character.id === characterId)
+      ?.portraits.find(
+        (candidate) => candidate.expression === expression,
+      );
     return assetById(portrait?.assetId);
   }
 
@@ -900,13 +954,55 @@
       onpanelchange={(open) => (playerPanelOpen = open)}
     />
 
-    {#if portraitUrl}
-      <img class="character-portrait" src={portraitUrl} alt={speakerCharacter?.name ?? "登場人物"} />
-    {:else if speakerCharacter}
-      <div class="character-fallback" aria-hidden="true">
-        <span>{speakerCharacter.name.slice(0, 1)}</span>
-      </div>
-    {/if}
+    <div class="runtime-portraits" role="group" aria-label="登場人物">
+      {#each resolvedPortraits as portrait (portrait.position)}
+        {@const portraitUrl = portrait.assetId ? assetUrls[portrait.assetId] : undefined}
+        {@const portraitDecodeContext =
+          portrait.assetId && portraitUrl
+            ? captureRuntimeImageDecode(
+                portraitDecodeState,
+                portrait.assetId,
+                portraitUrl,
+              )
+            : undefined}
+        {#if portraitUrl &&
+          portraitDecodeContext &&
+          !hasRuntimeImageDecodeFailed(
+            portraitDecodeState,
+            portraitDecodeContext,
+          )}
+          <img
+            class:portrait-left={portrait.position === "left"}
+            class:portrait-center={portrait.position === "center"}
+            class:portrait-right={portrait.position === "right"}
+            class="character-portrait"
+            src={portraitUrl}
+            alt={`${portrait.characterName}（${portrait.expression || "表情未設定"}）`}
+            onerror={() =>
+              (portraitDecodeState = failRuntimeImageDecode(
+                portraitDecodeState,
+                portraitDecodeContext,
+              ))}
+            onload={() =>
+              (portraitDecodeState = loadRuntimeImageDecode(
+                portraitDecodeState,
+                portraitDecodeContext,
+              ))}
+          />
+        {:else}
+          <div
+            class:portrait-left={portrait.position === "left"}
+            class:portrait-center={portrait.position === "center"}
+            class:portrait-right={portrait.position === "right"}
+            class="character-fallback"
+            role="img"
+            aria-label={`${portrait.characterName}の立ち絵を表示できません`}
+          >
+            <span aria-hidden="true">{portrait.characterName.slice(0, 1)}</span>
+          </div>
+        {/if}
+      {/each}
+    </div>
 
     {#if !runtimeState}
       <section class="title-card">
@@ -1088,12 +1184,16 @@
     cursor: pointer;
   }
   .game-header button i { width: 14px; border-top: 1px solid white; }
-  .character-portrait {
+  .runtime-portraits {
     position: absolute;
     z-index: 0;
-    right: 7%;
+    inset: 0;
+    pointer-events: none;
+  }
+  .character-portrait {
+    position: absolute;
     bottom: 0;
-    max-width: 52%;
+    width: min(42%, 520px);
     height: 88%;
     object-fit: contain;
     object-position: bottom;
@@ -1101,9 +1201,8 @@
   }
   .character-fallback {
     position: absolute;
-    right: 11%;
     bottom: 12%;
-    width: min(30vw, 360px);
+    width: min(25vw, 300px);
     aspect-ratio: .62;
     display: grid;
     place-items: center;
@@ -1113,6 +1212,9 @@
     box-shadow: 0 28px 65px rgba(20, 12, 25, .28);
     font-size: clamp(50px, 8vw, 120px);
   }
+  .portrait-left { left: 1%; }
+  .portrait-center { left: 50%; transform: translateX(-50%); }
+  .portrait-right { right: 1%; }
   .title-card, .ending-panel {
     position: absolute;
     z-index: 2;
@@ -1304,5 +1406,11 @@
   @media (max-height: 560px) {
     .dialogue-panel { min-height: 29%; bottom: 8%; padding-top: 18px; padding-bottom: 18px; }
     .game-footer { bottom: 8px; }
+  }
+  @media (max-width: 720px) {
+    .character-portrait { width: 48%; height: 82%; }
+    .character-fallback { width: 31vw; bottom: 18%; font-size: 42px; }
+    .portrait-left { left: -8%; }
+    .portrait-right { right: -8%; }
   }
 </style>

@@ -81,4 +81,51 @@ describe("findAssetReferences", () => {
       ),
     ).toEqual(["stageSe"]);
   });
+
+  it("lists indirect portrait Stage references with actionable labels", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift(
+      {
+        id: "stage-portrait-show",
+        type: "stage",
+        action: {
+          type: "portrait.show",
+          characterId: "character-akari",
+          expression: "smile",
+          position: "center",
+        },
+      },
+      {
+        id: "stage-portrait-expression",
+        type: "stage",
+        action: {
+          type: "portrait.expression",
+          characterId: "character-akari",
+          expression: "smile",
+        },
+      },
+    );
+
+    expect(
+      findAssetReferences(project, "asset-akari-smile"),
+    ).toEqual([
+      {
+        kind: "characterPortrait",
+        targetId: "character-akari",
+        label: "朝倉あかりの表情「smile」",
+      },
+      {
+        kind: "stagePortrait",
+        targetId: "stage-portrait-show",
+        label:
+          "プロローグ — 放課後の約束の立ち絵表示（朝倉あかり・表情「smile」）",
+      },
+      {
+        kind: "stagePortrait",
+        targetId: "stage-portrait-expression",
+        label:
+          "プロローグ — 放課後の約束の立ち絵表情変更（朝倉あかり・表情「smile」）",
+      },
+    ]);
+  });
 });

@@ -507,7 +507,10 @@ mod tests {
             node_index: 0,
             variables: HashMap::new(),
             history: Vec::new(),
-            presentation: RuntimePresentationState::default(),
+            presentation: RuntimePresentationState {
+                portraits: Some(Vec::new()),
+                ..RuntimePresentationState::default()
+            },
         };
         let mut project = project;
         project.story.start_scene_id = Some("scene-start".to_string());
@@ -544,6 +547,20 @@ mod tests {
         )
         .unwrap();
         let quick_path = game_save_path(&data_root, &project.id, "quick");
+        let quick_json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&quick_path).unwrap()).unwrap();
+        assert_eq!(
+            quick_json["state"]["presentation"]["portraits"],
+            serde_json::json!([])
+        );
+        let mut invalid_presentation =
+            serde_json::from_slice::<serde_json::Value>(&fs::read(&quick_path).unwrap()).unwrap();
+        invalid_presentation["state"]["presentation"]["extra"] = serde_json::json!(true);
+        fs::write(
+            game_save_path(&data_root, &project.id, "save-2"),
+            serde_json::to_vec_pretty(&invalid_presentation).unwrap(),
+        )
+        .unwrap();
         let mut legacy: serde_json::Value =
             serde_json::from_slice(&fs::read(&quick_path).unwrap()).unwrap();
         legacy["version"] = serde_json::json!(1);
@@ -552,7 +569,7 @@ mod tests {
             .unwrap()
             .remove("presentation");
         fs::write(
-            game_save_path(&data_root, &project.id, "save-2"),
+            game_save_path(&data_root, &project.id, "save-3"),
             serde_json::to_vec_pretty(&legacy).unwrap(),
         )
         .unwrap();
@@ -572,17 +589,28 @@ mod tests {
                 .iter()
                 .map(|summary| summary.slot.as_str())
                 .collect::<Vec<_>>(),
-            vec!["quick", "save-1", "save-2"]
+            vec!["quick", "save-1", "save-2", "save-3"]
         );
         assert_eq!(summaries[0].history_count, Some(0));
         assert_eq!(summaries[2].status, storage::RuntimeSaveStatus::Invalid);
+        assert_eq!(summaries[3].status, storage::RuntimeSaveStatus::Invalid);
         assert_eq!(loaded, state);
-        let legacy_error = load_game_progress_in(
+        let presentation_error = load_game_progress_in(
             &data_root,
             &project,
             GameProgressLoadRequest {
                 project_id: project.id.clone(),
                 slot: "save-2".to_string(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(presentation_error.code, "RUNTIME_SAVE_JSON");
+        let legacy_error = load_game_progress_in(
+            &data_root,
+            &project,
+            GameProgressLoadRequest {
+                project_id: project.id.clone(),
+                slot: "save-3".to_string(),
             },
         )
         .unwrap_err();

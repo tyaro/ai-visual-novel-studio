@@ -144,6 +144,47 @@ function inspectAssets(project: Project, findings: ProjectFinding[]): void {
       ) {
         continue;
       }
+      if (
+        action.type === "portrait.show" ||
+        action.type === "portrait.hide" ||
+        action.type === "portrait.move" ||
+        action.type === "portrait.expression"
+      ) {
+        const character = project.characters.find(
+          (candidate) => candidate.id === action.characterId,
+        );
+        const portrait =
+          character &&
+          (action.type === "portrait.show" ||
+            action.type === "portrait.expression")
+            ? character.portraits.find(
+                (candidate) =>
+                  candidate.expression === action.expression,
+              )
+            : undefined;
+        const portraitAsset = portrait
+          ? project.assets.find(
+              (candidate) => candidate.id === portrait.assetId,
+            )
+          : undefined;
+        if (
+          character &&
+          (action.type === "portrait.hide" ||
+            action.type === "portrait.move" ||
+            (portrait && portraitAsset?.type === "character"))
+        ) {
+          continue;
+        }
+        findings.push({
+          id: `asset.stage.portrait.invalid:${scene.id}:${node.id}`,
+          severity: "error",
+          category: "asset",
+          target: scene.title,
+          message:
+            "立ち絵演出が存在しないキャラクター、表情、または立ち絵アセットを参照しています。",
+        });
+        continue;
+      }
       const expectedType =
         action.type === "background.set"
           ? "background"
@@ -167,28 +208,64 @@ function inspectAssets(project: Project, findings: ProjectFinding[]): void {
   }
 
   const usedCharacterIds = new Set<string>();
+  const dialoguePortraitCharacterIds = new Set<string>();
+  const stagePortraitCharacterIds = new Set<string>();
   const expressionsByCharacter = new Map<string, Set<string>>();
   for (const scene of project.story.scenes) {
     for (const node of scene.nodes) {
-      if (node.type !== "dialogue") continue;
-      usedCharacterIds.add(node.characterId);
-      if (node.expression) {
-        const expressions = expressionsByCharacter.get(node.characterId) ?? new Set<string>();
-        expressions.add(node.expression);
-        expressionsByCharacter.set(node.characterId, expressions);
+      if (node.type === "dialogue") {
+        usedCharacterIds.add(node.characterId);
+        dialoguePortraitCharacterIds.add(node.characterId);
+        if (node.expression) {
+          const expressions =
+            expressionsByCharacter.get(node.characterId) ??
+            new Set<string>();
+          expressions.add(node.expression);
+          expressionsByCharacter.set(node.characterId, expressions);
+        }
+      } else if (
+        node.type === "stage" &&
+        "characterId" in node.action
+      ) {
+        usedCharacterIds.add(node.action.characterId);
+        if (
+          node.action.type === "portrait.show" ||
+          node.action.type === "portrait.expression"
+        ) {
+          stagePortraitCharacterIds.add(node.action.characterId);
+          const expressions =
+            expressionsByCharacter.get(node.action.characterId) ??
+            new Set<string>();
+          expressions.add(node.action.expression);
+          expressionsByCharacter.set(
+            node.action.characterId,
+            expressions,
+          );
+        }
       }
     }
   }
 
   for (const character of project.characters) {
     if (!usedCharacterIds.has(character.id)) continue;
-    if (character.portraits.length === 0) {
+    const usedInDialogue = dialoguePortraitCharacterIds.has(character.id);
+    const usedInPortraitStage = stagePortraitCharacterIds.has(character.id);
+    if (
+      character.portraits.length === 0 &&
+      (usedInDialogue || usedInPortraitStage)
+    ) {
+      const usage =
+        usedInDialogue && usedInPortraitStage
+          ? "台詞または立ち絵の表示・表情変更演出"
+          : usedInDialogue
+            ? "台詞"
+            : "立ち絵の表示・表情変更演出";
       findings.push({
         id: `asset.portrait.missing:${character.id}`,
         severity: "warning",
         category: "asset",
         target: character.name,
-        message: "台詞で使われていますが、立ち絵が1件もありません。",
+        message: `${usage}で使われていますが、立ち絵が1件もありません。`,
       });
       continue;
     }

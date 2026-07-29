@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyStoryBible } from "../bible/story-bible";
+import { sampleProject } from "../domain/sample-project";
+import { createRuntimeState } from "../runtime/engine";
 import {
   assertRuntimeState,
   BrowserProjectGateway,
@@ -218,6 +220,81 @@ describe("BrowserProjectGateway", () => {
         bgmAssetId: "bgm-a",
       },
     });
+    expect(
+      assertRuntimeState({
+        ...base,
+        presentation: { portraits: [] },
+      }).presentation.portraits,
+    ).toEqual([]);
+    for (const portraits of [
+      [
+        {
+          characterId: "character-akari",
+          expression: "smile",
+          position: "center",
+          extra: true,
+        },
+      ],
+      [
+        {
+          characterId: "character-akari",
+          expression: "smile",
+          position: "center",
+        },
+        {
+          characterId: "character-akari",
+          expression: "smile",
+          position: "left",
+        },
+      ],
+      [
+        {
+          characterId: "character-akari",
+          expression: "smile",
+          position: "top",
+        },
+      ],
+    ]) {
+      expect(() =>
+        assertRuntimeState({
+          ...base,
+          presentation: { portraits },
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("round-trips explicit empty portraits in Runtime Save version 2", async () => {
+    const gateway = new BrowserProjectGateway();
+    const created = await gateway.createProject({
+      parentPath: "browser://projects",
+      title: "立ち絵Save",
+    });
+    const saved = await gateway.saveProject({
+      rootPath: created.rootPath,
+      project: structuredClone(sampleProject),
+    });
+    const started = createRuntimeState(saved.project);
+    if (!started.ok) throw new Error(started.error.message);
+    const state = {
+      ...started.value,
+      presentation: {
+        ...started.value.presentation,
+        portraits: [],
+      },
+    };
+
+    await gateway.saveRuntimeState({
+      rootPath: created.rootPath,
+      slot: "quick",
+      state,
+    });
+    await expect(
+      gateway.loadRuntimeState({
+        rootPath: created.rootPath,
+        slot: "quick",
+      }),
+    ).resolves.toEqual(state);
   });
 
   it("rejects a pending Stage state on browser save, list, and load", async () => {

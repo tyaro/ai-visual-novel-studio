@@ -837,7 +837,7 @@ describe("applyProjectCommand", () => {
     });
   });
 
-  it("accepts exactly the four canonical Stage Action variants", () => {
+  it("accepts exactly the eight canonical Stage Action variants", () => {
     const source = structuredClone(sampleProject);
     source.assets.push(
       {
@@ -861,6 +861,26 @@ describe("applyProjectCommand", () => {
       { type: "bgm.play", assetId: "asset-stage-bgm" },
       { type: "bgm.stop" },
       { type: "se.play", assetId: "asset-stage-se" },
+      {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "center",
+      },
+      {
+        type: "portrait.hide",
+        characterId: "character-akari",
+      },
+      {
+        type: "portrait.move",
+        characterId: "character-akari",
+        position: "left",
+      },
+      {
+        type: "portrait.expression",
+        characterId: "character-akari",
+        expression: "smile",
+      },
     ] as const;
 
     for (const [index, action] of actions.entries()) {
@@ -889,6 +909,12 @@ describe("applyProjectCommand", () => {
     { type: "background.set", assetId: undefined },
     { type: "background.set", assetId: null, extra: true },
     { type: "se.play", assetId: "asset-stage-se", extra: true },
+    { type: "portrait.show", characterId: "character-akari", expression: "smile" },
+    { type: "portrait.show", characterId: "character-akari", expression: "smile", position: "top" },
+    { type: "portrait.hide", characterId: "character-akari", extra: true },
+    { type: "portrait.move", characterId: "missing", position: "left" },
+    { type: "portrait.expression", characterId: "character-akari", expression: " smile " },
+    { type: "portrait.expression", characterId: "character-akari", expression: "missing" },
   ])("rejects a non-canonical untrusted Stage Action %#", (action) => {
     const project = structuredClone(sampleProject);
     project.assets.push(
@@ -921,6 +947,69 @@ describe("applyProjectCommand", () => {
     ).toMatchObject({
       ok: false,
       error: { code: "INVALID_VALUE" },
+    });
+  });
+
+  it("protects characters and expressions referenced by portrait Stage actions", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift({
+      id: "stage-akari",
+      type: "stage",
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "center",
+      },
+    });
+    const duplicated = applyProjectCommand(project, {
+      type: "story.node.duplicate",
+      payload: {
+        sceneId: "scene-prologue",
+        sourceNodeId: "stage-akari",
+        duplicateNodeId: "stage-akari-copy",
+        choiceIds: [],
+      },
+    });
+    expect(duplicated.ok).toBe(true);
+    if (!duplicated.ok) return;
+    expect(duplicated.project.story.scenes[0].nodes[1]).toEqual({
+      id: "stage-akari-copy",
+      type: "stage",
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "center",
+      },
+    });
+
+    expect(
+      applyProjectCommand(project, {
+        type: "entity.delete",
+        payload: { entityType: "character", id: "character-akari" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "ENTITY_IN_USE" },
+    });
+    expect(
+      applyProjectCommand(project, {
+        type: "character.upsert",
+        payload: { ...project.characters[0], portraits: [] },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_VALUE" },
+    });
+    expect(
+      applyProjectCommand(project, {
+        type: "entity.delete",
+        payload: { entityType: "asset", id: "asset-akari-smile" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "ENTITY_IN_USE" },
     });
   });
 });

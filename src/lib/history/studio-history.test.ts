@@ -210,14 +210,19 @@ describe("studio edit history", () => {
     expect(history.undo[STUDIO_HISTORY_LIMIT - 1].id).toBe("history-104");
   });
 
-  it("undoes and redoes a Stage Node applied through Scene upsert", () => {
+  it("undoes and redoes a portrait Stage Node applied through Scene upsert", () => {
     const project = structuredClone(sampleProject);
     const bible = createEmptyStoryBible(project.id, createdAt);
     const scene = structuredClone(project.story.scenes[0]);
     scene.nodes.unshift({
-      id: "stage-clear-background",
+      id: "stage-show-akari",
       type: "stage",
-      action: { type: "background.set", assetId: null },
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "center",
+      },
     });
     const applied = applyProjectCommand(
       project,
@@ -243,9 +248,14 @@ describe("studio edit history", () => {
     const redone = redoStudioEdit(undone.history);
     if (!redone.applied) throw new Error("Redoできませんでした。");
     expect(redone.snapshot.project.story.scenes[0].nodes[0]).toEqual({
-      id: "stage-clear-background",
+      id: "stage-show-akari",
       type: "stage",
-      action: { type: "background.set", assetId: null },
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "center",
+      },
     });
   });
 });

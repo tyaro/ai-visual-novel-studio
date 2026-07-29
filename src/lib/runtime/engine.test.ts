@@ -80,6 +80,32 @@ describe("runtime engine", () => {
     expect(result.value.presentation).toEqual({});
   });
 
+  it("accepts only the exact implicit-end boundary when resuming", () => {
+    const project = branchingProject();
+    const scene = project.story.scenes[0];
+    const state = {
+      currentSceneId: scene.id,
+      nodeIndex: scene.nodes.length,
+      variables: { affection: 0 },
+      history: [],
+      presentation: {},
+    };
+
+    expect(resumeRuntimeState(project, state)).toEqual({
+      ok: true,
+      value: state,
+    });
+    expect(
+      resumeRuntimeState(project, {
+        ...state,
+        nodeIndex: scene.nodes.length + 1,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "NODE_INVALID" },
+    });
+  });
+
   it("applies four stage actions in order and restores persistent presentation", () => {
     const project = branchingProject();
     project.assets.push(
@@ -333,6 +359,254 @@ describe("runtime engine", () => {
       ok: false,
       error: { code: "NODE_INVALID" },
     });
+  });
+
+  it("applies portrait Stage actions with explicit empty and last-write-wins rules", () => {
+    const project = structuredClone(sampleProject);
+    project.assets.push(
+      {
+        id: "asset-yui-neutral",
+        type: "character",
+        name: "結衣・通常",
+        relativePath: "assets/characters/yui-neutral.png",
+      },
+      {
+        id: "asset-yui-angry",
+        type: "character",
+        name: "結衣・怒り",
+        relativePath: "assets/characters/yui-angry.png",
+      },
+    );
+    project.characters.push({
+      id: "character-yui",
+      name: "結衣",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [
+        { expression: "neutral", assetId: "asset-yui-neutral" },
+        { expression: "angry", assetId: "asset-yui-angry" },
+      ],
+    });
+    project.story.scenes = [{
+      id: "portrait-stage",
+      title: "立ち絵",
+      nodes: [
+        {
+          id: "show-akari-left",
+          type: "stage",
+          action: {
+            type: "portrait.show",
+            characterId: "character-akari",
+            expression: "smile",
+            position: "left",
+          },
+        },
+        {
+          id: "show-yui-right",
+          type: "stage",
+          action: {
+            type: "portrait.show",
+            characterId: "character-yui",
+            expression: "neutral",
+            position: "right",
+          },
+        },
+        {
+          id: "replace-right",
+          type: "stage",
+          action: {
+            type: "portrait.show",
+            characterId: "character-akari",
+            expression: "smile",
+            position: "right",
+          },
+        },
+        {
+          id: "show-yui-left",
+          type: "stage",
+          action: {
+            type: "portrait.show",
+            characterId: "character-yui",
+            expression: "neutral",
+            position: "left",
+          },
+        },
+        {
+          id: "move-akari-left",
+          type: "stage",
+          action: {
+            type: "portrait.move",
+            characterId: "character-akari",
+            position: "left",
+          },
+        },
+        {
+          id: "expression-absent",
+          type: "stage",
+          action: {
+            type: "portrait.expression",
+            characterId: "character-yui",
+            expression: "angry",
+          },
+        },
+        {
+          id: "hide-absent",
+          type: "stage",
+          action: {
+            type: "portrait.hide",
+            characterId: "character-yui",
+          },
+        },
+        {
+          id: "show-yui-center",
+          type: "stage",
+          action: {
+            type: "portrait.show",
+            characterId: "character-yui",
+            expression: "neutral",
+            position: "center",
+          },
+        },
+        {
+          id: "expression-yui",
+          type: "stage",
+          action: {
+            type: "portrait.expression",
+            characterId: "character-yui",
+            expression: "angry",
+          },
+        },
+        {
+          id: "hide-akari",
+          type: "stage",
+          action: {
+            type: "portrait.hide",
+            characterId: "character-akari",
+          },
+        },
+        { id: "end", type: "end" },
+      ],
+    }];
+    project.story.startSceneId = "portrait-stage";
+
+    let result = createRuntimeState(project);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.presentation.portraits).toBeUndefined();
+    const advanceStage = () => {
+      if (!result.ok) throw new Error("runtime failed");
+      result = completeRuntimeStage(project, result.value);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value.presentation.portraits;
+    };
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+      { characterId: "character-yui", expression: "neutral", position: "right" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "right" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-yui", expression: "neutral", position: "left" },
+      { characterId: "character-akari", expression: "smile", position: "right" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+      { characterId: "character-yui", expression: "neutral", position: "center" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-akari", expression: "smile", position: "left" },
+      { characterId: "character-yui", expression: "angry", position: "center" },
+    ]);
+    expect(advanceStage()).toEqual([
+      { characterId: "character-yui", expression: "angry", position: "center" },
+    ]);
+  });
+
+  it("keeps an empty explicit portrait array and resets it on Scene transition", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes = [
+      {
+        id: "from",
+        title: "移動元",
+        nodes: [
+          {
+            id: "hide-absent",
+            type: "stage",
+            action: {
+              type: "portrait.hide",
+              characterId: "character-akari",
+            },
+          },
+          { id: "before-jump", type: "narration", text: "移動する。" },
+          { id: "jump", type: "jump", targetSceneId: "to" },
+        ],
+      },
+      {
+        id: "to",
+        title: "移動先",
+        nodes: [{ id: "end", type: "end" }],
+      },
+    ];
+    project.story.startSceneId = "from";
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    const completed = completeRuntimeStage(project, started.value);
+    if (!completed.ok) throw new Error(completed.error.message);
+    expect(completed.value.presentation.portraits).toEqual([]);
+    expect(resumeRuntimeState(project, completed.value)).toEqual({
+      ok: true,
+      value: completed.value,
+    });
+    const transitioned = advanceRuntime(project, completed.value);
+    if (!transitioned.ok) throw new Error(transitioned.error.message);
+    expect(transitioned.value.currentSceneId).toBe("to");
+    expect(transitioned.value.presentation.portraits).toBeUndefined();
+  });
+
+  it("rejects malformed, duplicate, and unknown saved portrait state", () => {
+    const project = structuredClone(sampleProject);
+    const started = createRuntimeState(project);
+    if (!started.ok) throw new Error(started.error.message);
+    const portrait = {
+      characterId: "character-akari",
+      expression: "smile",
+      position: "center" as const,
+    };
+    for (const portraits of [
+      [{ ...portrait, expression: " smile " }],
+      [portrait, { ...portrait, position: "left" as const }],
+      [
+        portrait,
+        {
+          ...portrait,
+          characterId: "missing",
+          position: "left" as const,
+        },
+      ],
+    ]) {
+      expect(
+        resumeRuntimeState(project, {
+          ...started.value,
+          presentation: { ...started.value.presentation, portraits },
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: { code: "NODE_INVALID" },
+      });
+    }
   });
 
   it("records text history, filters choices, applies effects, and ends", () => {

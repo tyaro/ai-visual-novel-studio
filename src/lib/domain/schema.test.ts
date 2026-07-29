@@ -70,7 +70,7 @@ describe("Project JSON Schema", () => {
     expect(parseProject(input)).toMatchObject({ ok: false });
   });
 
-  it("accepts SE Assets and the four strict Stage Action shapes", () => {
+  it("accepts SE Assets and the eight strict Stage Action shapes", () => {
     const input = structuredClone(sampleProject);
     input.assets.push({
       id: "asset-se",
@@ -102,6 +102,42 @@ describe("Project JSON Schema", () => {
         type: "stage",
         action: { type: "se.play", assetId: "asset-se" },
       },
+      {
+        id: "stage-portrait-show",
+        type: "stage",
+        action: {
+          type: "portrait.show",
+          characterId: "character-akari",
+          expression: "smile",
+          position: "center",
+        },
+      },
+      {
+        id: "stage-portrait-hide",
+        type: "stage",
+        action: {
+          type: "portrait.hide",
+          characterId: "character-akari",
+        },
+      },
+      {
+        id: "stage-portrait-move",
+        type: "stage",
+        action: {
+          type: "portrait.move",
+          characterId: "character-akari",
+          position: "left",
+        },
+      },
+      {
+        id: "stage-portrait-expression",
+        type: "stage",
+        action: {
+          type: "portrait.expression",
+          characterId: "character-akari",
+          expression: "smile",
+        },
+      },
     );
     expect(parseProject(input)).toMatchObject({ ok: true });
 
@@ -116,5 +152,50 @@ describe("Project JSON Schema", () => {
       type: "background.set",
     };
     expect(parseProject(malformed)).toMatchObject({ ok: false });
+
+    malformed.story.scenes[0].nodes[0].action = {
+      type: "portrait.show",
+      characterId: "character-akari",
+      expression: "smile",
+      position: "top",
+    };
+    expect(parseProject(malformed)).toMatchObject({ ok: false });
+
+    malformed.story.scenes[0].nodes[0].action = {
+      type: "portrait.hide",
+      characterId: "character-akari",
+      extra: true,
+    };
+    expect(parseProject(malformed)).toMatchObject({ ok: false });
+
+    for (const action of [
+      {
+        type: "portrait.show",
+        characterId: "",
+        expression: "smile",
+        position: "center",
+      },
+      {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "",
+        position: "center",
+      },
+      { type: "portrait.hide", characterId: "" },
+      { type: "portrait.move", characterId: "", position: "left" },
+      {
+        type: "portrait.expression",
+        characterId: "",
+        expression: "smile",
+      },
+      {
+        type: "portrait.expression",
+        characterId: "character-akari",
+        expression: "",
+      },
+    ]) {
+      malformed.story.scenes[0].nodes[0].action = action;
+      expect(parseProject(malformed)).toMatchObject({ ok: false });
+    }
   });
 });

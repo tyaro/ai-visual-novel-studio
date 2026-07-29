@@ -74,6 +74,74 @@ describe("inspectProject", () => {
     ).toHaveLength(0);
   });
 
+  it("does not require portraits for characters referenced only by hide or move", () => {
+    const project = structuredClone(sampleProject);
+    project.characters.push({
+      id: "character-stage-only",
+      name: "退場役",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
+    project.story.scenes[0].nodes.unshift(
+      {
+        id: "stage-hide-only",
+        type: "stage",
+        action: {
+          type: "portrait.hide",
+          characterId: "character-stage-only",
+        },
+      },
+      {
+        id: "stage-move-only",
+        type: "stage",
+        action: {
+          type: "portrait.move",
+          characterId: "character-stage-only",
+          position: "left",
+        },
+      },
+    );
+
+    expect(
+      inspectProject(project).some(
+        (finding) =>
+          finding.id === "asset.portrait.missing:character-stage-only",
+      ),
+    ).toBe(false);
+  });
+
+  it("reports a precise missing portrait warning for show actions", () => {
+    const project = structuredClone(sampleProject);
+    project.characters.push({
+      id: "character-show-only",
+      name: "表示役",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
+    project.story.scenes[0].nodes.unshift({
+      id: "stage-show-only",
+      type: "stage",
+      action: {
+        type: "portrait.show",
+        characterId: "character-show-only",
+        expression: "smile",
+        position: "left",
+      },
+    });
+
+    expect(inspectProject(project)).toContainEqual(
+      expect.objectContaining({
+        id: "asset.portrait.missing:character-show-only",
+        message:
+          "立ち絵の表示・表情変更演出で使われていますが、立ち絵が1件もありません。",
+      }),
+    );
+  });
+
   it("uses Jump transitions for reachability and ending paths", () => {
     const project = structuredClone(sampleProject);
     project.story.scenes = [
@@ -256,5 +324,40 @@ describe("inspectProject", () => {
         category: "asset",
       }),
     );
+  });
+
+  it("reports invalid portrait Stage references without treating absent move as dynamic error", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift(
+      {
+        id: "stage-invalid-portrait",
+        type: "stage",
+        action: {
+          type: "portrait.expression",
+          characterId: "character-akari",
+          expression: "missing",
+        },
+      },
+      {
+        id: "stage-valid-move",
+        type: "stage",
+        action: {
+          type: "portrait.move",
+          characterId: "character-akari",
+          position: "left",
+        },
+      },
+    );
+
+    const findings = inspectProject(project);
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: "asset.stage.portrait.invalid:scene-prologue:stage-invalid-portrait",
+        severity: "error",
+      }),
+    );
+    expect(
+      findings.some((finding) => finding.id.includes("stage-valid-move")),
+    ).toBe(false);
   });
 });

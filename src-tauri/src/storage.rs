@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -1298,6 +1299,9 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
     if let Some(asset_id) = &state.presentation.bgm_asset_id {
         validate_runtime_asset_reference(project, asset_id, AssetType::Bgm)?;
     }
+    if let Some(portraits) = &state.presentation.portraits {
+        validate_runtime_portraits(project, portraits)?;
+    }
     if state.variables.len() != project.variables.len() {
         return Err(CommandError::new(
             "RUNTIME_VARIABLES",
@@ -1370,6 +1374,70 @@ pub(crate) fn validate_runtime_state(project: &Project, state: &RuntimeState) ->
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_runtime_portraits(
+    project: &Project,
+    portraits: &[crate::domain::RuntimePortraitState],
+) -> CommandResult<()> {
+    if portraits.len() > 3 {
+        return Err(CommandError::new(
+            "RUNTIME_PRESENTATION",
+            "Runtime演出状態の立ち絵は3人までです。",
+        ));
+    }
+    let mut character_ids = HashSet::new();
+    let mut positions = HashSet::new();
+    for portrait in portraits {
+        if portrait.character_id.trim().is_empty()
+            || !character_ids.insert(portrait.character_id.as_str())
+        {
+            return Err(CommandError::new(
+                "RUNTIME_PRESENTATION",
+                "Runtime演出状態の立ち絵Characterが空または重複しています。",
+            ));
+        }
+        if !positions.insert(portrait.position) {
+            return Err(CommandError::new(
+                "RUNTIME_PRESENTATION",
+                "Runtime演出状態の立ち絵位置が重複しています。",
+            ));
+        }
+        let character = project
+            .characters
+            .iter()
+            .find(|character| character.id == portrait.character_id)
+            .ok_or_else(|| {
+                CommandError::new(
+                    "RUNTIME_PRESENTATION",
+                    "Runtime演出状態の立ち絵Characterが存在しません。",
+                )
+            })?;
+        if portrait.expression.trim().is_empty()
+            || portrait.expression.trim() != portrait.expression
+        {
+            return Err(CommandError::new(
+                "RUNTIME_PRESENTATION",
+                "Runtime演出状態の立ち絵表情は前後空白のない必須値です。",
+            ));
+        }
+        let registered_portrait = character
+            .portraits
+            .iter()
+            .find(|candidate| candidate.expression == portrait.expression)
+            .ok_or_else(|| {
+                CommandError::new(
+                    "RUNTIME_PRESENTATION",
+                    "Runtime演出状態の立ち絵表情がCharacterに登録されていません。",
+                )
+            })?;
+        validate_runtime_asset_reference(
+            project,
+            &registered_portrait.asset_id,
+            AssetType::Character,
+        )?;
     }
     Ok(())
 }
@@ -1667,7 +1735,8 @@ fn path_string(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::domain::{
-        ConditionExpression, ConditionGroup, ConditionOperator, LogicalOperator,
+        Character, CharacterPortrait, CharacterRole, ConditionExpression, ConditionGroup,
+        ConditionOperator, LogicalOperator, PortraitPosition, RuntimePortraitState,
         RuntimePresentationState, Scene, VariableCondition, VariableDefinition,
     };
     use image::RgbaImage;
@@ -2043,6 +2112,7 @@ mod tests {
             presentation: RuntimePresentationState {
                 background_asset_id: Some("asset-bg".to_string()),
                 bgm_asset_id: Some("asset-bgm".to_string()),
+                portraits: None,
             },
         };
 
@@ -2065,6 +2135,252 @@ mod tests {
         assert_eq!(
             validate_runtime_state(&project, &state).unwrap_err().code,
             "RUNTIME_PRESENTATION"
+        );
+    }
+
+    fn project_with_runtime_portraits() -> Project {
+        let mut project = Project::blank("Runtime Portraits");
+        for (index, position_name) in ["left", "center", "right"].iter().enumerate() {
+            let asset_id = format!("asset-{position_name}");
+            let character_id = format!("character-{position_name}");
+            project.assets.push(Asset {
+                id: asset_id.clone(),
+                asset_type: AssetType::Character,
+                name: position_name.to_string(),
+                relative_path: format!("assets/characters/{position_name}.png"),
+                thumbnail_relative_path: None,
+                media_type: Some("image/png".to_string()),
+                width: None,
+                height: None,
+                duration_ms: None,
+            });
+            project.characters.push(Character {
+                id: character_id,
+                name: format!("Character {index}"),
+                role: CharacterRole::Supporting,
+                summary: String::new(),
+                traits: Vec::new(),
+                portraits: vec![CharacterPortrait {
+                    expression: "smile".to_string(),
+                    asset_id,
+                }],
+            });
+        }
+        project.story.start_scene_id = Some("scene-start".to_string());
+        project.story.scenes.push(Scene {
+            id: "scene-start".to_string(),
+            title: "開始".to_string(),
+            background_asset_id: None,
+            bgm_asset_id: None,
+            nodes: vec![StoryNode::End {
+                id: "end".to_string(),
+                ending_name: None,
+            }],
+        });
+        project
+    }
+
+    fn runtime_state_with_portraits(portraits: Option<Vec<RuntimePortraitState>>) -> RuntimeState {
+        RuntimeState {
+            current_scene_id: "scene-start".to_string(),
+            node_index: 0,
+            variables: std::collections::HashMap::new(),
+            history: Vec::new(),
+            presentation: RuntimePresentationState {
+                background_asset_id: None,
+                bgm_asset_id: None,
+                portraits,
+            },
+        }
+    }
+
+    #[test]
+    fn validates_runtime_portrait_state_references_and_uniqueness() {
+        let mut project = project_with_runtime_portraits();
+        let left = RuntimePortraitState {
+            character_id: "character-left".to_string(),
+            expression: "smile".to_string(),
+            position: PortraitPosition::Left,
+        };
+        let center = RuntimePortraitState {
+            character_id: "character-center".to_string(),
+            expression: "smile".to_string(),
+            position: PortraitPosition::Center,
+        };
+        let state = runtime_state_with_portraits(Some(vec![left.clone(), center.clone()]));
+        assert!(validate_runtime_state(&project, &state).is_ok());
+        assert!(
+            validate_runtime_state(&project, &runtime_state_with_portraits(Some(vec![]))).is_ok()
+        );
+
+        let duplicate_character = runtime_state_with_portraits(Some(vec![
+            left.clone(),
+            RuntimePortraitState {
+                position: PortraitPosition::Center,
+                ..left.clone()
+            },
+        ]));
+        assert_eq!(
+            validate_runtime_state(&project, &duplicate_character)
+                .unwrap_err()
+                .code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        let duplicate_position = runtime_state_with_portraits(Some(vec![
+            left.clone(),
+            RuntimePortraitState {
+                position: PortraitPosition::Left,
+                ..center.clone()
+            },
+        ]));
+        assert_eq!(
+            validate_runtime_state(&project, &duplicate_position)
+                .unwrap_err()
+                .code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        let too_many = runtime_state_with_portraits(Some(vec![
+            left.clone(),
+            center.clone(),
+            RuntimePortraitState {
+                character_id: "character-right".to_string(),
+                expression: "smile".to_string(),
+                position: PortraitPosition::Right,
+            },
+            left.clone(),
+        ]));
+        assert_eq!(
+            validate_runtime_state(&project, &too_many)
+                .unwrap_err()
+                .code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        for expression in ["missing", " smile "] {
+            let invalid_expression =
+                runtime_state_with_portraits(Some(vec![RuntimePortraitState {
+                    expression: expression.to_string(),
+                    ..left.clone()
+                }]));
+            assert_eq!(
+                validate_runtime_state(&project, &invalid_expression)
+                    .unwrap_err()
+                    .code,
+                "RUNTIME_PRESENTATION"
+            );
+        }
+
+        let missing_character = runtime_state_with_portraits(Some(vec![RuntimePortraitState {
+            character_id: "character-missing".to_string(),
+            ..left.clone()
+        }]));
+        assert_eq!(
+            validate_runtime_state(&project, &missing_character)
+                .unwrap_err()
+                .code,
+            "RUNTIME_PRESENTATION"
+        );
+
+        project.assets[0].asset_type = AssetType::Background;
+        assert_eq!(
+            validate_runtime_state(&project, &state).unwrap_err().code,
+            "RUNTIME_PRESENTATION"
+        );
+    }
+
+    #[test]
+    fn preserves_missing_and_explicit_empty_runtime_portraits_in_v2_saves() {
+        let parent = tempdir().unwrap();
+        let created = create_project(CreateProjectRequest {
+            parent_path: path_string(parent.path()),
+            title: "Runtime Portrait Save".to_string(),
+        })
+        .unwrap();
+        let mut project = project_with_runtime_portraits();
+        project.id = created.project.id;
+        save_project(SaveProjectRequest {
+            root_path: created.root_path.clone(),
+            project,
+        })
+        .unwrap();
+
+        let legacy_mode = runtime_state_with_portraits(None);
+        save_runtime_state(RuntimeSaveRequest {
+            root_path: created.root_path.clone(),
+            slot: "quick".to_string(),
+            state: legacy_mode.clone(),
+        })
+        .unwrap();
+        let quick_json: serde_json::Value = serde_json::from_slice(
+            &fs::read(Path::new(&created.root_path).join(".runtime/saves/quick.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(quick_json["state"]["presentation"]
+            .as_object()
+            .unwrap()
+            .get("portraits")
+            .is_none());
+        assert_eq!(
+            load_runtime_state(RuntimeLoadRequest {
+                root_path: created.root_path.clone(),
+                slot: "quick".to_string(),
+            })
+            .unwrap(),
+            legacy_mode
+        );
+
+        let explicit_empty = runtime_state_with_portraits(Some(Vec::new()));
+        save_runtime_state(RuntimeSaveRequest {
+            root_path: created.root_path.clone(),
+            slot: "save-1".to_string(),
+            state: explicit_empty.clone(),
+        })
+        .unwrap();
+        let explicit_json: serde_json::Value = serde_json::from_slice(
+            &fs::read(Path::new(&created.root_path).join(".runtime/saves/save-1.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_json["state"]["presentation"]["portraits"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            load_runtime_state(RuntimeLoadRequest {
+                root_path: created.root_path,
+                slot: "save-1".to_string(),
+            })
+            .unwrap(),
+            explicit_empty
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_runtime_portrait_json_shapes() {
+        assert!(
+            serde_json::from_value::<RuntimePortraitState>(serde_json::json!({
+                "characterId": "character-left",
+                "expression": "smile",
+                "position": "left",
+                "extra": true
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<RuntimePortraitState>(serde_json::json!({
+                "characterId": "character-left",
+                "expression": "smile"
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<RuntimePortraitState>(serde_json::json!({
+                "characterId": "character-left",
+                "expression": "smile",
+                "position": "foreground"
+            }))
+            .is_err()
         );
     }
 

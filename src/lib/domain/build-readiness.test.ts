@@ -26,4 +26,26 @@ describe("build readiness", () => {
     expect(canStartBuild(warningReadiness, false)).toBe(false);
     expect(canStartBuild(warningReadiness, true)).toBe(true);
   });
+
+  it("blocks a portrait Stage with an invalid static reference", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift({
+      id: "invalid-portrait",
+      type: "stage",
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "missing",
+        position: "center",
+      },
+    });
+
+    const readiness = assessBuildReadiness(project);
+    expect(readiness.errors).toContainEqual(
+      expect.objectContaining({
+        id: "asset.stage.portrait.invalid:scene-prologue:invalid-portrait",
+      }),
+    );
+    expect(canStartBuild(readiness, true)).toBe(false);
+  });
 });

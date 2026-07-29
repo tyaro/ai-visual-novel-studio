@@ -7,7 +7,8 @@ export type AssetReferenceKind =
   | "dialogueVoice"
   | "stageBackground"
   | "stageBgm"
-  | "stageSe";
+  | "stageSe"
+  | "stagePortrait";
 
 export interface AssetReference {
   kind: AssetReferenceKind;
@@ -67,6 +68,28 @@ export function findAssetReferences(
           targetId: node.id,
           label: `${scene.title}の${detail.label}`,
         });
+      }
+      if (
+        node.type === "stage" &&
+        (node.action.type === "portrait.show" ||
+          node.action.type === "portrait.expression")
+      ) {
+        const action = node.action;
+        const character = project.characters.find(
+          (candidate) => candidate.id === action.characterId,
+        );
+        const portrait = character?.portraits.find(
+          (candidate) => candidate.expression === action.expression,
+        );
+        if (character && portrait?.assetId === assetId) {
+          const actionLabel =
+            action.type === "portrait.show" ? "表示" : "表情変更";
+          references.push({
+            kind: "stagePortrait",
+            targetId: node.id,
+            label: `${scene.title}の立ち絵${actionLabel}（${character.name}・表情「${action.expression}」）`,
+          });
+        }
       }
     }
   }

@@ -1,12 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { assertProject } from "../domain/schema";
-import type { RuntimeSaveSummary, RuntimeState } from "../domain/types";
+import type {
+  Project,
+  RuntimeSaveSummary,
+  RuntimeState,
+} from "../domain/types";
 import {
   assertRuntimeSaveSummaries,
   assertRuntimeState,
   isTauriRuntime,
 } from "../project/gateway";
 import { RUNTIME_SAVE_SLOTS, RUNTIME_SAVE_VERSION } from "./saves";
+import { resumeRuntimeState } from "./engine";
 import type {
   GameProgressLoadRequest,
   GameProgressListRequest,
@@ -42,10 +47,10 @@ export async function getLaunchContext(): Promise<LaunchContext> {
   return { mode: "editor" };
 }
 
-export function createGameRuntimeGateway(): GameRuntimeGateway {
+export function createGameRuntimeGateway(project: Project): GameRuntimeGateway {
   return isTauriRuntime()
     ? new TauriGameRuntimeGateway()
-    : new BrowserGameRuntimeGateway();
+    : new BrowserGameRuntimeGateway(project);
 }
 
 class TauriGameRuntimeGateway implements GameRuntimeGateway {
@@ -85,6 +90,8 @@ interface BrowserGameSave {
 const browserGameSaves = new Map<string, BrowserGameSave>();
 
 export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
+  constructor(private readonly project: Project) {}
+
   async loadAsset(_relativePath: string): Promise<string> {
     throw new Error("ブラウザーデモではパッケージ内アセットを読み込めません。");
   }
@@ -92,11 +99,13 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
   async saveProgress(
     request: GameProgressRequest,
   ): Promise<GameProgressReceipt> {
+    this.validateProjectId(request.projectId);
     const savedAt = new Date().toISOString();
+    const state = this.validateState(request.state);
     browserGameSaves.set(gameSaveKey(request.projectId, request.slot), {
       version: RUNTIME_SAVE_VERSION,
       savedAt,
-      state: assertRuntimeState(request.state),
+      state,
     });
     return { slot: request.slot, savedAt };
   }
@@ -104,6 +113,7 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
   async loadProgress(
     request: GameProgressLoadRequest,
   ): Promise<RuntimeState> {
+    this.validateProjectId(request.projectId);
     const saved = browserGameSaves.get(
       gameSaveKey(request.projectId, request.slot),
     );
@@ -111,36 +121,60 @@ export class BrowserGameRuntimeGateway implements GameRuntimeGateway {
     if (saved.version !== RUNTIME_SAVE_VERSION) {
       throw new Error("このセーブデータのversionは読み込めません。");
     }
-    return structuredClone(saved.state);
+    return structuredClone(this.validateState(saved.state));
   }
 
   async listProgress(
     request: GameProgressListRequest,
   ): Promise<RuntimeSaveSummary[]> {
+    this.validateProjectId(request.projectId);
     return RUNTIME_SAVE_SLOTS.flatMap((slot): RuntimeSaveSummary[] => {
       const saved = browserGameSaves.get(
         gameSaveKey(request.projectId, slot),
       );
-      return saved?.version === RUNTIME_SAVE_VERSION
-        ? [{
-            slot,
-            status: "ready",
-            savedAt: saved.savedAt,
-            currentSceneId: saved.state.currentSceneId,
-            historyCount: saved.state.history.length,
-          }]
-        : saved
-          ? [{
-              slot,
-              status: "invalid",
-              errorMessage: "セーブデータの形式が不正です。",
-            }]
-          : [];
+      if (!saved) return [];
+      if (saved.version !== RUNTIME_SAVE_VERSION) {
+        return [{
+          slot,
+          status: "invalid",
+          errorMessage: "セーブデータの形式が不正です。",
+        }];
+      }
+      try {
+        const state = this.validateState(saved.state);
+        return [{
+          slot,
+          status: "ready",
+          savedAt: saved.savedAt,
+          currentSceneId: state.currentSceneId,
+          historyCount: state.history.length,
+        }];
+      } catch {
+        return [{
+          slot,
+          status: "invalid",
+          errorMessage: "セーブデータの形式が不正です。",
+        }];
+      }
     });
   }
 
   async deleteProgress(request: GameProgressLoadRequest): Promise<void> {
+    this.validateProjectId(request.projectId);
     browserGameSaves.delete(gameSaveKey(request.projectId, request.slot));
+  }
+
+  private validateState(input: unknown): RuntimeState {
+    const state = assertRuntimeState(input);
+    const resumed = resumeRuntimeState(this.project, state);
+    if (!resumed.ok) throw new Error(resumed.error.message);
+    return state;
+  }
+
+  private validateProjectId(projectId: string): void {
+    if (projectId !== this.project.id) {
+      throw new Error("セーブデータは別のProjectのものです。");
+    }
   }
 }
 

@@ -32,6 +32,15 @@
     type RuntimePlaybackMode,
   } from "../runtime/playback";
   import {
+    captureRuntimeImageDecode,
+    createRuntimeImageDecodeState,
+    failRuntimeImageDecode,
+    hasRuntimeImageDecodeFailed,
+    loadRuntimeImageDecode,
+    resetRuntimeImageDecode,
+  } from "../runtime/image-decode";
+  import { resolveRuntimePortraits } from "../runtime/presentation";
+  import {
     canCommitRuntimeAsset,
     canCommitRuntimeStage,
     canCommitRuntimeStageAfterUpdate,
@@ -89,6 +98,7 @@
   let runtimeProjectId = "";
   let handledScenePreviewRequestId = 0;
   let assetGeneration = 0;
+  let portraitDecodeState = createRuntimeImageDecodeState();
   let stageProcessing = false;
   let stageGeneration = 0;
   let assetUrls: Record<string, string> = {};
@@ -143,6 +153,11 @@
   $: backgroundUrl = backgroundAsset ? thumbnails[backgroundAsset.id] : undefined;
   $: bgmAsset = assetById(runtimeState?.presentation.bgmAssetId);
   $: bgmUrl = bgmAsset ? assetUrls[bgmAsset.id] : undefined;
+  $: resolvedPortraits = resolveRuntimePortraits(
+    project,
+    runtimeState,
+    frame,
+  );
   $: void ensureAudioAsset(bgmAsset);
   $: speaker =
     frame?.type === "text" && frame.characterId
@@ -703,38 +718,61 @@
     stageProcessing = true;
     try {
       const action = stageFrame.action;
-      if (action.type !== "bgm.stop" && action.assetId !== null) {
-        const asset = assetById(action.assetId);
-        if (!asset) {
+      if (
+        action.type === "background.set" ||
+        action.type === "bgm.play" ||
+        action.type === "se.play"
+      ) {
+        if (action.type === "background.set" && action.assetId === null) {
+          // Clearing the background is synchronous.
+        } else {
+          const asset = assetById(action.assetId ?? undefined);
+          if (!asset) {
+            warnStageIfCurrent(
+              generation,
+              key,
+              "演出アセットを利用できないため、演出を省略しました。",
+            );
+          } else if (action.type === "background.set") {
+            if (!thumbnails[asset.id]) {
+              warnStageIfCurrent(
+                generation,
+                key,
+                "背景を表示できないため、演出を省略しました。",
+              );
+            }
+          } else {
+            try {
+              const url = await loadAssetUrl(asset);
+              if (action.type === "se.play") {
+                if (!stageEffectIsCurrent(generation, key)) {
+                  return;
+                }
+                await playSe(url, generation);
+              }
+            } catch {
+              warnStageIfCurrent(
+                generation,
+                key,
+                "音声を利用できないため、演出を省略しました。",
+              );
+            }
+          }
+        }
+      } else if (
+        action.type === "portrait.show" ||
+        action.type === "portrait.expression"
+      ) {
+        const asset = portraitAssetForAction(
+          action.characterId,
+          action.expression,
+        );
+        if (!asset || !thumbnails[asset.id]) {
           warnStageIfCurrent(
             generation,
             key,
-            "演出アセットを利用できないため、演出を省略しました。",
+            "立ち絵を表示できないため、演出を省略しました。",
           );
-        } else if (action.type === "background.set") {
-          if (!thumbnails[asset.id]) {
-            warnStageIfCurrent(
-              generation,
-              key,
-              "背景を表示できないため、演出を省略しました。",
-            );
-          }
-        } else {
-          try {
-            const url = await loadAssetUrl(asset);
-            if (action.type === "se.play") {
-              if (!stageEffectIsCurrent(generation, key)) {
-                return;
-              }
-              await playSe(url, generation);
-            }
-          } catch {
-            warnStageIfCurrent(
-              generation,
-              key,
-              "音声を利用できないため、演出を省略しました。",
-            );
-          }
         }
       }
       if (!(await canCommitRuntimeStageAfterUpdate(
@@ -816,6 +854,7 @@
     assetGeneration += 1;
     assetUrls = {};
     pendingAssets.clear();
+    portraitDecodeState = resetRuntimeImageDecode(portraitDecodeState);
     bgmPlaybackGuard.reset();
     bgmElementGeneration += 1;
     if (bgmElement) {
@@ -917,6 +956,18 @@
       : undefined;
   }
 
+  function portraitAssetForAction(
+    characterId: string,
+    expression: string,
+  ): Asset | undefined {
+    const portrait = project.characters
+      .find((character) => character.id === characterId)
+      ?.portraits.find(
+        (candidate) => candidate.expression === expression,
+      );
+    return assetById(portrait?.assetId);
+  }
+
   function errorMessage(error: unknown): string {
     if (typeof error === "object" && error !== null && "message" in error) {
       return String(error.message);
@@ -972,7 +1023,55 @@
       <div class="window-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="desk-lines" aria-hidden="true"><i></i><i></i><i></i></div>
       {#if activeScene}
-        <div class="character-silhouette" aria-hidden="true"><span class="head"></span><span class="body"></span></div>
+        <div class="preview-portraits" role="group" aria-label="登場人物">
+          {#each resolvedPortraits as portrait (portrait.position)}
+            {@const portraitUrl = portrait.assetId ? thumbnails[portrait.assetId] : undefined}
+            {@const portraitDecodeContext =
+              portrait.assetId && portraitUrl
+                ? captureRuntimeImageDecode(
+                    portraitDecodeState,
+                    portrait.assetId,
+                    portraitUrl,
+                  )
+                : undefined}
+            {#if portraitUrl &&
+              portraitDecodeContext &&
+              !hasRuntimeImageDecodeFailed(
+                portraitDecodeState,
+                portraitDecodeContext,
+              )}
+              <img
+                class:portrait-left={portrait.position === "left"}
+                class:portrait-center={portrait.position === "center"}
+                class:portrait-right={portrait.position === "right"}
+                class="preview-portrait"
+                src={portraitUrl}
+                alt={`${portrait.characterName}（${portrait.expression || "表情未設定"}）`}
+                onerror={() =>
+                  (portraitDecodeState = failRuntimeImageDecode(
+                    portraitDecodeState,
+                    portraitDecodeContext,
+                  ))}
+                onload={() =>
+                  (portraitDecodeState = loadRuntimeImageDecode(
+                    portraitDecodeState,
+                    portraitDecodeContext,
+                  ))}
+              />
+            {:else}
+              <div
+                class:portrait-left={portrait.position === "left"}
+                class:portrait-center={portrait.position === "center"}
+                class:portrait-right={portrait.position === "right"}
+                class="preview-portrait-fallback"
+                role="img"
+                aria-label={`${portrait.characterName}の立ち絵を表示できません`}
+              >
+                <span aria-hidden="true">{portrait.characterName.slice(0, 1)}</span>
+              </div>
+            {/if}
+          {/each}
+        </div>
         <div class="scene-label">{frame?.sceneTitle ?? activeScene.title}</div>
         {#if frame?.type === "choice"}
           <div class="choice-box">
@@ -1110,11 +1209,14 @@
   .window-grid i { border: 7px solid rgba(69,53,64,.62); background: linear-gradient(150deg, rgba(255,211,160,.72), rgba(194,107,99,.2)); }
   .desk-lines { position: absolute; left: -2%; right: -2%; bottom: 12%; display: flex; justify-content: space-around; }
   .desk-lines i { width: 27%; height: 75px; background: linear-gradient(#6c4950, #3c303b); clip-path: polygon(8% 0, 94% 0, 100% 100%, 0 100%); }
-  .character-silhouette { position: absolute; right: 13%; bottom: 63px; width: 165px; height: 285px; filter: drop-shadow(0 10px 18px rgba(29,20,34,.32)); }
-  .character-silhouette .head { position: absolute; width: 86px; height: 102px; left: 40px; top: 0; border-radius: 48% 52% 45% 45%; background: linear-gradient(140deg, #412b3d, #77505a 40%, #d99b86 41%, #bd806f 73%, #4d3346 74%); }
-  .character-silhouette .body { position: absolute; left: 10px; right: 0; bottom: 0; height: 210px; border-radius: 48% 52% 8% 8%; background: linear-gradient(100deg, #332f47, #61546a 48%, #332f47 49% 64%, #8f635e 65% 68%, #3a334a 69%); clip-path: polygon(24% 0, 75% 0, 100% 100%, 0 100%); }
-  .scene-label { position: absolute; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
-  .novel-box { position: absolute; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
+  .preview-portraits { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+  .preview-portrait { position: absolute; bottom: 55px; width: min(40%, 245px); height: 78%; object-fit: contain; object-position: bottom; filter: drop-shadow(0 10px 18px rgba(29,20,34,.32)); }
+  .preview-portrait-fallback { position: absolute; bottom: 75px; width: min(25%, 145px); aspect-ratio: .62; display: grid; place-items: center; border-radius: 50% 50% 13% 13%; color: rgba(255,255,255,.24); background: linear-gradient(145deg, rgba(45,35,58,.72), rgba(92,62,80,.58)); font-size: 42px; }
+  .portrait-left { left: 1%; }
+  .portrait-center { left: 50%; transform: translateX(-50%); }
+  .portrait-right { right: 1%; }
+  .scene-label { position: absolute; z-index: 2; top: 16px; left: 17px; padding: 5px 8px; border-radius: 4px; color: rgba(255,255,255,.8); background: rgba(20,18,27,.38); backdrop-filter: blur(7px); font-size: 8px; letter-spacing: .08em; }
+  .novel-box { position: absolute; z-index: 2; left: 4%; right: 4%; bottom: 16px; width: 92%; min-height: 89px; padding: 15px 47px 14px 18px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; text-align: left; color: inherit; background: rgba(24,21,31,.86); backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(18,11,25,.25); cursor: pointer; }
   .novel-box strong { display: block; color: #d8ccff; font-size: 12px; margin-bottom: 5px; }
   .novel-box p { margin: 0; color: #f1edf2; font-size: 12px; line-height: 1.8; }
   .continue-mark { position: absolute; right: 16px; bottom: 13px; color: #c1b5ff; font-size: 8px; }
@@ -1150,5 +1252,9 @@
     .preview-frame, .runtime-inspector { margin-left: 14px; margin-right: 14px; }
     .stage { min-height: 300px; }
     .runtime-inspector { grid-template-columns: 1fr; }
+    .preview-portrait { width: 48%; height: 72%; }
+    .preview-portrait-fallback { width: 29%; bottom: 82px; font-size: 32px; }
+    .portrait-left { left: -8%; }
+    .portrait-right { right: -8%; }
   }
 </style>

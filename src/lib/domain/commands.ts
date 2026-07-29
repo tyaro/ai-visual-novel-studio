@@ -707,6 +707,70 @@ function validateStageAction(
     }
     return null;
   }
+  if (
+    action.type === "portrait.show" ||
+    action.type === "portrait.expression"
+  ) {
+    const expectedKeys =
+      action.type === "portrait.show"
+        ? ["type", "characterId", "expression", "position"]
+        : ["type", "characterId", "expression"];
+    if (
+      !hasExactKeys(action, expectedKeys) ||
+      typeof action.characterId !== "string" ||
+      isBlank(action.characterId) ||
+      typeof action.expression !== "string" ||
+      isBlank(action.expression) ||
+      (action.type === "portrait.show" &&
+        !isPortraitPosition(action.position))
+    ) {
+      return invalidError("立ち絵の表示・表情演出の形式が不正です。");
+    }
+    const character = project.characters.find(
+      (candidate) => candidate.id === action.characterId,
+    );
+    if (!character) {
+      return invalidError("立ち絵演出が参照するキャラクターが存在しません。");
+    }
+    const portrait = character.portraits.find(
+      (candidate) => candidate.expression === action.expression,
+    );
+    if (
+      !portrait ||
+      !project.assets.some(
+        (asset) =>
+          asset.id === portrait.assetId && asset.type === "character",
+      )
+    ) {
+      return invalidError(
+        `立ち絵演出の表情「${action.expression}」または立ち絵Assetがキャラクター「${character.name}」に登録されていません。`,
+      );
+    }
+    return null;
+  }
+  if (action.type === "portrait.hide" || action.type === "portrait.move") {
+    const expectedKeys =
+      action.type === "portrait.move"
+        ? ["type", "characterId", "position"]
+        : ["type", "characterId"];
+    if (
+      !hasExactKeys(action, expectedKeys) ||
+      typeof action.characterId !== "string" ||
+      isBlank(action.characterId) ||
+      (action.type === "portrait.move" &&
+        !isPortraitPosition(action.position))
+    ) {
+      return invalidError("立ち絵の移動・退出演出の形式が不正です。");
+    }
+    if (
+      !project.characters.some(
+        (candidate) => candidate.id === action.characterId,
+      )
+    ) {
+      return invalidError("立ち絵演出が参照するキャラクターが存在しません。");
+    }
+    return null;
+  }
   return invalidError("Stage Nodeの演出種別が不正です。");
 }
 
@@ -720,6 +784,10 @@ function hasExactKeys(
     keys.length === sortedExpected.length &&
     keys.every((key, index) => key === sortedExpected[index])
   );
+}
+
+function isPortraitPosition(input: unknown): boolean {
+  return input === "left" || input === "center" || input === "right";
 }
 
 function validateConditionExpression(
@@ -787,9 +855,19 @@ function deleteEntity(
 ): CommandError | null {
   if (entityType === "character") {
     const referenced = project.story.scenes.some((scene) =>
-      scene.nodes.some((node) => node.type === "dialogue" && node.characterId === id),
+      scene.nodes.some(
+        (node) =>
+          (node.type === "dialogue" && node.characterId === id) ||
+          (node.type === "stage" &&
+            "characterId" in node.action &&
+            node.action.characterId === id),
+      ),
     );
-    if (referenced) return inUse("このキャラクターは台詞から参照されています。");
+    if (referenced) {
+      return inUse(
+        "このキャラクターは台詞または立ち絵演出から参照されています。",
+      );
+    }
     return removeById(project.characters, id);
   }
 

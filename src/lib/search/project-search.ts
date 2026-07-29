@@ -219,7 +219,22 @@ function searchableNodeText(project: Project, node: StoryNode): string[] {
             (candidate) => candidate.id === action.assetId,
           )
         : undefined;
-    return [stageActionLabel(action.type), asset?.name ?? ""];
+    const character =
+      "characterId" in action
+        ? project.characters.find(
+            (candidate) => candidate.id === action.characterId,
+          )
+        : undefined;
+    return [
+      stageActionLabel(action.type),
+      asset?.name ?? "",
+      character?.name ?? "",
+      "expression" in action ? action.expression : "",
+      "position" in action
+        ? portraitPositionLabel(action.position)
+        : "",
+      "position" in action ? action.position : "",
+    ];
   }
   return [];
 }
@@ -256,7 +271,17 @@ function stageActionLabel(type: Extract<StoryNode, { type: "stage" }>["action"][
   if (type === "background.set") return "背景設定";
   if (type === "bgm.play") return "BGM開始";
   if (type === "bgm.stop") return "BGM停止";
-  return "SE再生";
+  if (type === "se.play") return "SE再生";
+  if (type === "portrait.show") return "立ち絵表示";
+  if (type === "portrait.hide") return "立ち絵退場";
+  if (type === "portrait.move") return "立ち絵移動";
+  return "立ち絵表情変更";
+}
+
+function portraitPositionLabel(position: string): string {
+  if (position === "left") return "左";
+  if (position === "center") return "中央";
+  return "右";
 }
 
 function tokenize(value: string): string[] {

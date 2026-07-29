@@ -134,4 +134,29 @@ describe("searchProject", () => {
     expect(searchProject(project, bible, "検索対象")).toHaveLength(80);
     expect(searchProject(project, bible, "検索対象", 5)).toHaveLength(5);
   });
+
+  it("searches portrait Stage action, character, expression, and position", () => {
+    const project = structuredClone(sampleProject);
+    project.story.scenes[0].nodes.unshift({
+      id: "stage-portrait",
+      type: "stage",
+      action: {
+        type: "portrait.show",
+        characterId: "character-akari",
+        expression: "smile",
+        position: "left",
+      },
+    });
+    const bible = createEmptyStoryBible(project.id);
+
+    for (const query of ["立ち絵表示", "朝倉あかり", "smile", "左", "left"]) {
+      expect(
+        searchProject(project, bible, query).some(
+          (result) =>
+            result.target.mode === "story" &&
+            result.target.nodeId === "stage-portrait",
+        ),
+      ).toBe(true);
+    }
+  });
 });

@@ -486,18 +486,69 @@ function isRuntimePresentation(
   const presentation = input as {
     backgroundAssetId?: unknown;
     bgmAssetId?: unknown;
+    portraits?: unknown;
   };
   const keys = Object.keys(presentation);
   return (
     keys.every((key) =>
-      ["backgroundAssetId", "bgmAssetId"].includes(key),
+      ["backgroundAssetId", "bgmAssetId", "portraits"].includes(key),
     ) &&
     (presentation.backgroundAssetId === undefined ||
       (typeof presentation.backgroundAssetId === "string" &&
         presentation.backgroundAssetId.trim().length > 0)) &&
     (presentation.bgmAssetId === undefined ||
       (typeof presentation.bgmAssetId === "string" &&
-        presentation.bgmAssetId.trim().length > 0))
+        presentation.bgmAssetId.trim().length > 0)) &&
+    (presentation.portraits === undefined ||
+      isRuntimePortraits(presentation.portraits))
+  );
+}
+
+function isRuntimePortraits(input: unknown): boolean {
+  if (!Array.isArray(input) || input.length > 3) return false;
+  const characterIds = new Set<string>();
+  const positions = new Set<string>();
+  for (const candidate of input) {
+    if (
+      typeof candidate !== "object" ||
+      candidate === null ||
+      Array.isArray(candidate)
+    ) {
+      return false;
+    }
+    const portrait = candidate as Record<string, unknown>;
+    if (
+      !hasExactObjectKeys(
+        portrait,
+        ["characterId", "expression", "position"],
+      ) ||
+      typeof portrait.characterId !== "string" ||
+      !portrait.characterId.trim() ||
+      typeof portrait.expression !== "string" ||
+      !portrait.expression.trim() ||
+      (portrait.position !== "left" &&
+        portrait.position !== "center" &&
+        portrait.position !== "right") ||
+      characterIds.has(portrait.characterId) ||
+      positions.has(portrait.position)
+    ) {
+      return false;
+    }
+    characterIds.add(portrait.characterId);
+    positions.add(portrait.position);
+  }
+  return true;
+}
+
+function hasExactObjectKeys(
+  input: Record<string, unknown>,
+  expected: string[],
+): boolean {
+  const keys = Object.keys(input).sort();
+  const expectedKeys = [...expected].sort();
+  return (
+    keys.length === expectedKeys.length &&
+    keys.every((key, index) => key === expectedKeys[index])
   );
 }
 
