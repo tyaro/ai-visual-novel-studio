@@ -522,6 +522,41 @@ refactor: integrate assistant request lifecycle
 
 ### M14D-1E5 統合検証
 
+M14D-1E5は実画面検証を利用者向け取扱説明書へ変換する。検証の一時メモをそのまま説明書へ転記せず、利用者の目的、操作、期待結果、デスクトップ版との差を1節ずつ記載する。
+
+成果物:
+
+- `docs/user-guide/README.md`
+- `docs/user-guide/images/01-studio-overview.png`
+- `docs/user-guide/images/02-new-project.png`
+- `docs/user-guide/images/03-guided-workflow.png`
+- `docs/user-guide/images/04-proposal-review.png`
+- `docs/user-guide/images/05-ai-consultation.png`
+- `docs/user-guide/images/06-ai-recovery.png`
+- `docs/user-guide/images/07-runtime-preview.png`
+- `docs/user-guide/images/08-runtime-save-continuity.png`
+- `docs/validation/2026-07-29-m14d1e5-user-guide-validation.md`
+
+capture契約:
+
+1. 同じviewportと表示倍率で撮影する。
+2. API key、個人path、秘密、未公開作品本文を含めない。
+3. 画面内Project名と入力値は説明用の架空データに限定する。
+4. Browser Demoのcaptureには、OS保存、Asset Import、外部AI、Windows BuildがDesktop限定であることを本文に明記する。
+5. 画像だけに説明を依存せず、操作名と期待結果を本文でも記載する。
+6. UI変更時に差し替えやすい連番file名と相対linkを使う。
+7. full-page captureではなく、利用者が操作対象を判別できる統一viewportの画面を使う。
+
+取扱説明書の構成:
+
+1. 画面構成とBrowser Demo／Desktopの違い。
+2. 新規Project作成。
+3. 制作ガイドで最小構成を作る。
+4. 変更案をApply／Discardし、Undo／Redoする。
+5. AI相談と障害時の制作ガイド継続。
+6. Runtime Preview、Save／Load、Project保存。
+7. keyboard shortcutとトラブル時の確認点。
+
 実画面で次を通す。
 
 1. 新規Projectを作る。
@@ -533,6 +568,17 @@ refactor: integrate assistant request lifecycle
 7. 会話履歴をresetし、Project本体が変わらないことを確認する。
 8. Projectを切り替え、古いdraft、proposal、failure、selectionが残らないことを確認する。
 9. 保存前後でRuntime Previewの進行位置が維持されることを確認する。
+
+取説連動の受け入れ条件:
+
+- 各主要手順に現在のUIと一致するcaptureがある。
+- capture上のbutton、tab、statusと本文の表記が一致する。
+- Apply前、Discard後、Apply後のProject変更有無が利用者向けに説明されている。
+- AI failureでも送信済み依頼とProjectが維持され、固定ガイドへ移れることを説明する。
+- Runtimeの進行位置がProject保存前後で同一であることをcaptureと検証記録で示す。
+- Project切替後に古いdraft、proposal、failure、selectionが表示されない。
+- 通常画面、AI fallback画面、Runtime画面に未処理のconsole error／warningがない。
+- 自動検査と実画面結果を日付付き検証記録へ残す。
 
 全体完了時にM14D-1Eを1つの統合コミットへsquashしない。段階ごとのセーブポイントを維持する。
 
