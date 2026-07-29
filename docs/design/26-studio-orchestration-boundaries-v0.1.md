@@ -66,6 +66,10 @@ M14D-1B後の`StudioApp`には、Project titleと保存状態、検索、Undo／
 
 Project sessionと保存・復旧の状態機械はautosave、Story Bible、Chat履歴、Buildへまたがるため、M14D-1Cでは移動しない。上部ツールバーの分離に限定し、保存とRuntime Previewの継続性を維持する。
 
+### M14D-1D Studio Mode Tabs
+
+M14D-1C後も`StudioApp`は制作モード7種の定義とtab markupを持つ。モード変更そのものはDraft Guard、Project検索、完成ナビゲーターからも呼ばれるため親のオーケストレーション責務として残し、tabの定義と表示だけをComponentへ分離する。
+
 ## 4. Asset Library Component境界
 
 `AssetLibrary.svelte`は次を受け取る。
@@ -259,3 +263,46 @@ M14D-1C受け入れ条件:
 - 保存操作でRuntime Previewがリセットされない既存契約を維持する。
 - 保存状態labelの全分岐にunit testがある。
 - 実画面で検索、Undo／Redo、保存、Browser DemoのBuild案内を確認できる。
+
+## 12. Studio Mode Tabs境界
+
+制作モード型と表示定義を`lib/studio/editor-mode.ts`へ移す。
+
+```ts
+type StudioEditorMode =
+  | "chat"
+  | "bible"
+  | "characters"
+  | "story"
+  | "branches"
+  | "variables"
+  | "settings";
+```
+
+`StudioModeTabs.svelte`は次だけを受け取る。
+
+```ts
+mode: StudioEditorMode;
+onmodechange(mode: StudioEditorMode): void;
+```
+
+Componentが担当する。
+
+- 7モードの順序、icon、label
+- navigationとbutton markup
+- active class、`aria-pressed`
+
+親`StudioApp`に残す。
+
+- 現在モードstate
+- `draftTransition.request`を通したモード変更
+- Project検索結果、完成ナビゲーターからのモード選択
+- editor focusとScene Preview request
+
+M14D-1D受け入れ条件:
+
+- 制作モード型、表示定義、tab markupが`StudioApp`から除かれる。
+- mode変更は既存`changeEditorMode`を経由する。
+- ComponentはProjectとDraft Guardへ依存しない。
+- 7モードの順序と表示定義にunit testがある。
+- keyboard focus、`aria-pressed`、dirty draftのApply／Discard／Stayが変わらない。

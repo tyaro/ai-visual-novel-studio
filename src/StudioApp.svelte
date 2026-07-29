@@ -20,6 +20,7 @@
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
   import StoryBibleEditor from "./lib/components/StoryBibleEditor.svelte";
+  import StudioModeTabs from "./lib/components/StudioModeTabs.svelte";
   import StudioToolbar from "./lib/components/StudioToolbar.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
   import WorkspaceViewControls from "./lib/components/WorkspaceViewControls.svelte";
@@ -131,6 +132,7 @@
     StudioAutosaveState,
     StudioBusyAction,
   } from "./lib/studio/studio-toolbar";
+  import type { StudioEditorMode } from "./lib/studio/editor-mode";
   import type { WorkspaceViewMode } from "./lib/workspace/layout";
 
   const gateway = createProjectGateway();
@@ -191,14 +193,7 @@
   let inspectorVisible = false;
   let inspectionRevision = 0;
   let editorRevision = 0;
-  let editorMode:
-    | "chat"
-    | "bible"
-    | "characters"
-    | "story"
-    | "branches"
-    | "variables"
-    | "settings" = "chat";
+  let editorMode: StudioEditorMode = "chat";
   let editorFocus: ProjectSearchTarget | null = null;
   let scenePreviewRequest: {
     requestId: number;
@@ -888,7 +883,7 @@
     draftTransition.setGuard(guard);
   }
 
-  function changeEditorMode(nextMode: typeof editorMode): void {
+  function changeEditorMode(nextMode: StudioEditorMode): void {
     if (nextMode === editorMode) return;
     draftTransition.request(() => {
       draftTransition.setGuard(null);
@@ -1680,15 +1675,7 @@
     class:runtime-focused={workspaceViewMode === "runtime"}
   >
     <section class="panel creation-panel" aria-label="制作エディター">
-      <nav class="studio-mode-tabs" aria-label="制作モード">
-        <button class:active={editorMode === "chat"} type="button" aria-pressed={editorMode === "chat"} onclick={() => changeEditorMode("chat")}><span>✦</span>制作アシスト</button>
-        <button class:active={editorMode === "bible"} type="button" aria-pressed={editorMode === "bible"} onclick={() => changeEditorMode("bible")}><span>▤</span>設定資料</button>
-        <button class:active={editorMode === "characters"} type="button" aria-pressed={editorMode === "characters"} onclick={() => changeEditorMode("characters")}><span>人</span>キャラクター</button>
-        <button class:active={editorMode === "story"} type="button" aria-pressed={editorMode === "story"} onclick={() => changeEditorMode("story")}><span>◇</span>ストーリー</button>
-        <button class:active={editorMode === "branches"} type="button" aria-pressed={editorMode === "branches"} onclick={() => changeEditorMode("branches")}><span>⑂</span>分岐</button>
-        <button class:active={editorMode === "variables"} type="button" aria-pressed={editorMode === "variables"} onclick={() => changeEditorMode("variables")}><span>⌘</span>変数</button>
-        <button class:active={editorMode === "settings"} type="button" aria-pressed={editorMode === "settings"} onclick={() => changeEditorMode("settings")}><span>⚙</span>作品設定</button>
-      </nav>
+      <StudioModeTabs mode={editorMode} onmodechange={changeEditorMode} />
 
       <ProjectCompletionNavigator
         state={projectCompletion}
