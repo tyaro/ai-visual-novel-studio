@@ -73,6 +73,54 @@ describe("AI fallback recovery", () => {
     expect(recovery.request.provider.type).toBe("openai");
   });
 
+  it("retains storyBibleContext and projectFocus on retry snapshots", () => {
+    const original = request("同じ依頼");
+    original.storyBibleContext = {
+      entries: [
+        {
+          id: "entry-1",
+          category: "term",
+          name: "用語",
+          summary: "説明",
+          details: "",
+          tags: [],
+        },
+      ],
+      characterNotes: [],
+      sceneNotes: [],
+    };
+    original.projectFocus = {
+      sceneIds: ["scene-prologue"],
+      characterIds: ["character-akari"],
+    };
+    const recovery = createAiFailureRecovery(original, {
+      code: "AI_PROVIDER_UNAVAILABLE",
+      message: "接続できません。",
+    });
+    original.storyBibleContext = undefined;
+    original.projectFocus = undefined;
+    const retry = createAiRetryRequest(recovery, {
+      type: "ollama",
+      model: "qwen3",
+      endpoint: "http://127.0.0.1:11434",
+    });
+
+    expect(retry.storyBibleContext?.entries).toEqual([
+      {
+        id: "entry-1",
+        category: "term",
+        name: "用語",
+        summary: "説明",
+        details: "",
+        tags: [],
+      },
+    ]);
+    expect(retry.projectFocus).toEqual({
+      sceneIds: ["scene-prologue"],
+      characterIds: ["character-akari"],
+    });
+  });
+
   it("routes protagonist intent to the protagonist guide", () => {
     const project = createBlankProject("主人公");
     project.characters.push({
@@ -131,6 +179,14 @@ describe("AI fallback recovery", () => {
       nodes: [{ id: "end", type: "end" }],
     });
     failedRequest.project.story.startSceneId = "opening";
+    failedRequest.project.characters.push({
+      id: "character-sub",
+      name: "さくら",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
 
     const recovery = createAiFailureRecovery(failedRequest, {
       code: "AI_RESPONSE_INVALID",

@@ -24,10 +24,19 @@
 
   {#if preview.changes.length > 0}
     <ul class="proposal-diff">
-      {#each preview.changes as change (`${change.entity}:${change.id}:${change.kind}`)}
+      {#each preview.changes as change (`${change.entity}:${change.sceneId ?? ""}:${change.id}:${change.kind}`)}
         <li class:deleted={change.kind === "deleted"}>
           <span class={`diff-kind ${change.kind}`}>{kindLabels[change.kind]}</span>
-          <span><strong>{change.label}</strong><small>{change.entity} · {change.id}</small></span>
+          <span>
+            <strong>{change.label}</strong>
+            <small>
+              {change.entity}
+              {#if change.sceneId}
+                · scene {change.sceneId}
+              {/if}
+              · {change.id}
+            </small>
+          </span>
         </li>
       {/each}
     </ul>

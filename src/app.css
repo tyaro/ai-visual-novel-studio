@@ -138,6 +138,64 @@ button { color: inherit; }
 .guided-composer-status { display: flex; align-items: center; gap: 8px; margin: -1px 2px 7px; color: #6f7280; font-size: 8px; }
 .guided-composer-status span { padding: 3px 6px; border-radius: 4px; color: #9f94e6; background: rgba(141,124,255,.1); }
 .guided-composer-status strong { color: #999ca8; font-weight: 500; }
+.bible-context-picker { margin: 0 0 8px; }
+.bible-context-summary { display: flex; align-items: center; gap: 6px; }
+.bible-context-toggle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: #a7a9b5;
+  background: rgba(255,255,255,.02);
+  cursor: pointer;
+  text-align: left;
+}
+.bible-context-toggle:hover { border-color: rgba(141,124,255,.35); color: #c7c9d3; }
+.bible-context-toggle strong { color: #d7d9e2; font-size: 9px; }
+.bible-context-toggle span { color: #757886; font-size: 8px; }
+.bible-context-toggle em { color: #d4a373; font-size: 8px; font-style: normal; }
+.bible-context-clear {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: #8f929f;
+  background: transparent;
+  font-size: 8px;
+  cursor: pointer;
+}
+.bible-context-clear:hover { color: var(--accent); border-color: rgba(141,124,255,.45); }
+.bible-context-panels {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #171822;
+}
+.bible-context-panels section { display: grid; gap: 4px; }
+.bible-context-panels h4 { margin: 0; color: #9aa0b2; font-size: 8px; font-weight: 600; letter-spacing: .04em; }
+.bible-context-panels p { margin: 0; color: #6c7080; font-size: 8px; }
+.bible-context-panels ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bible-context-panels label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 2px;
+  color: #b6b9c5;
+  font-size: 9px;
+  cursor: pointer;
+}
+.bible-context-panels label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bible-context-panels small { color: #6f7382; font-size: 7px; }
+.bible-context-panels small.sensitive { color: #d4a373; }
 .composer { background: #1c1d27; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; padding: 11px 12px 9px; box-shadow: 0 8px 26px rgba(0,0,0,.18); }
 .composer:focus-within { border-color: rgba(141,124,255,.6); box-shadow: 0 0 0 3px rgba(141,124,255,.08); }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: #e7e8ed; font-size: 12px; line-height: 1.55; }

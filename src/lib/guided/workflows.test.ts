@@ -163,6 +163,83 @@ describe("guided workflows", () => {
       nodes: [{ id: "scene-opening-end", type: "end" }],
     });
     project.story.startSceneId = "scene-opening";
+    expect(recommendGuidedWorkflow(project).workflowId).toBe("subCharacter");
+
+    project.characters.push({
+      id: "character-sub",
+      name: "さくら",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
+    expect(recommendGuidedWorkflow(project).workflowId).toBeNull();
+  });
+
+  it("builds a sub-character proposal without an AI provider", () => {
+    const project = createBlankProject("サブキャラ");
+    let session = startGuidedWorkflow("subCharacter", project);
+    session = answer(session, "さくら", project) as GuidedWorkflowSession;
+    session = answer(session, "主人公の幼なじみ", project) as GuidedWorkflowSession;
+    const result = advanceGuidedWorkflow(session.state, "明るい、おせっかい", project);
+
+    expect(result.ok && result.kind).toBe("proposal");
+    if (!result.ok || result.kind !== "proposal") return;
+    expect(result.proposal.commands).toHaveLength(1);
+    expect(result.proposal.commands[0]).toMatchObject({
+      type: "character.upsert",
+      payload: {
+        id: "character-sub",
+        name: "さくら",
+        role: "supporting",
+        traits: ["明るい", "おせっかい"],
+      },
+    });
+    const preview = previewAiProposal(project, result.proposal);
+    expect(preview.ok).toBe(true);
+  });
+
+  it("avoids id collision for multiple sub-characters", () => {
+    const project = createBlankProject("サブキャラID重複");
+    project.characters.push({
+      id: "character-sub",
+      name: "既存サブ",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
+    expect(startGuidedWorkflow("subCharacter", project).state.targetEntityId).toBe(
+      "character-sub-2",
+    );
+  });
+
+  it("recommends subCharacter after protagonist and opening scene are set", () => {
+    const project = createBlankProject("推奨サブキャラ");
+    project.characters.push({
+      id: "character-protagonist",
+      name: "一樹",
+      role: "protagonist",
+      summary: "高校生",
+      traits: ["内気"],
+      portraits: [],
+    });
+    project.story.scenes.push({
+      id: "scene-opening",
+      title: "始まり",
+      nodes: [{ id: "scene-opening-end", type: "end" }],
+    });
+    project.story.startSceneId = "scene-opening";
+    expect(recommendGuidedWorkflow(project).workflowId).toBe("subCharacter");
+
+    project.characters.push({
+      id: "character-sub",
+      name: "さくら",
+      role: "supporting",
+      summary: "",
+      traits: [],
+      portraits: [],
+    });
     expect(recommendGuidedWorkflow(project).workflowId).toBeNull();
   });
 

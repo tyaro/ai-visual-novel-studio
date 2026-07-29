@@ -136,4 +136,120 @@ describe("previewAiProposal", () => {
       "added",
     ]);
   });
+
+  it("reports node-level changes inside an updated scene", () => {
+    const source = structuredClone(sampleProject);
+    const scene = structuredClone(source.story.scenes[0]);
+    const dialogue = scene.nodes.find((node) => node.type === "dialogue");
+    expect(dialogue?.type).toBe("dialogue");
+    if (!dialogue || dialogue.type !== "dialogue") return;
+    dialogue.text = "更新された台詞です。";
+    scene.nodes.push({
+      id: "node-new-narration",
+      type: "narration",
+      text: "追加された地の文",
+    });
+    scene.nodes = scene.nodes.filter((node) => node.id !== "node-3");
+
+    const result = previewAiProposal(
+      source,
+      proposal([{ type: "story.scene.upsert", payload: scene }]),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.preview.changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "updated",
+          entity: "node",
+          id: dialogue.id,
+          sceneId: scene.id,
+        }),
+        expect.objectContaining({
+          kind: "added",
+          entity: "node",
+          id: "node-new-narration",
+          sceneId: scene.id,
+        }),
+        expect.objectContaining({
+          kind: "deleted",
+          entity: "node",
+          id: "node-3",
+          sceneId: scene.id,
+        }),
+      ]),
+    );
+    expect(result.preview.changes.some((change) => change.entity === "scene")).toBe(
+      false,
+    );
+  });
+
+  it("reports scene metadata updates separately from node changes", () => {
+    const source = structuredClone(sampleProject);
+    const scene = structuredClone(source.story.scenes[0]);
+    scene.title = "新しいタイトル";
+
+    const result = previewAiProposal(
+      source,
+      proposal([{ type: "story.scene.upsert", payload: scene }]),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.preview.changes).toEqual([
+      {
+        kind: "updated",
+        entity: "scene",
+        id: scene.id,
+        label: "新しいタイトル",
+      },
+    ]);
+  });
+
+  it("does not treat node reordering alone as a change", () => {
+    const source = structuredClone(sampleProject);
+    const scene = structuredClone(source.story.scenes[0]);
+    scene.nodes = [scene.nodes[1], scene.nodes[0], scene.nodes[2]];
+
+    const result = previewAiProposal(
+      source,
+      proposal([{ type: "story.scene.upsert", payload: scene }]),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.preview.changes).toEqual([]);
+  });
+
+  it("reports whole-scene additions without expanding nodes", () => {
+    const source = structuredClone(sampleProject);
+    const result = previewAiProposal(
+      source,
+      proposal([
+        {
+          type: "story.scene.upsert",
+          payload: {
+            id: "scene-new",
+            title: "新しいシーン",
+            nodes: [
+              { id: "node-a", type: "narration", text: "はじまり" },
+              { id: "node-b", type: "end" },
+            ],
+          },
+        },
+      ]),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.preview.changes).toEqual([
+      {
+        kind: "added",
+        entity: "scene",
+        id: "scene-new",
+        label: "新しいシーン",
+      },
+    ]);
+  });
 });

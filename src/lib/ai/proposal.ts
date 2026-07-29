@@ -3,18 +3,28 @@ import {
   type CommandError,
   type ProjectCommand,
 } from "../domain/commands";
-import type { Project } from "../domain/types";
+import type { Project, Scene, StoryNode } from "../domain/types";
 import type { AiProposal } from "./types";
 
 export type AiDiffKind = "added" | "updated" | "deleted";
-export type AiDiffEntity = "project" | "character" | "scene" | "variable" | "settings";
+export type AiDiffEntity =
+  | "project"
+  | "character"
+  | "scene"
+  | "node"
+  | "variable"
+  | "settings";
 
+/** AI提案の1件分の差分。 */
 export interface AiDiffItem {
   kind: AiDiffKind;
   entity: AiDiffEntity;
   id: string;
   label: string;
+  /** Node差分の所属Scene ID。 */
+  sceneId?: string;
 }
+
 export interface AiProposalPreview {
   proposal: AiProposal;
   nextProject: Project;
@@ -25,6 +35,18 @@ export type PreviewResult =
   | { ok: true; preview: AiProposalPreview }
   | { ok: false; commandIndex: number; error: CommandError };
 
+const NODE_TYPE_LABELS: Record<StoryNode["type"], string> = {
+  narration: "ナレーション",
+  dialogue: "台詞",
+  choice: "選択肢",
+  command: "変数操作",
+  jump: "シーン移動",
+  branch: "条件分岐",
+  stage: "演出",
+  end: "終了",
+};
+
+/** AI提案を試適用し、差分プレビューを返す。 */
 export function previewAiProposal(source: Project, proposal: AiProposal): PreviewResult {
   let nextProject = structuredClone(source);
   for (const [commandIndex, command] of proposal.commands.entries()) {
@@ -54,6 +76,7 @@ export function previewAiProposal(source: Project, proposal: AiProposal): Previe
   };
 }
 
+/** Project Commandの短い日本語ラベルを返す。 */
 export function commandLabel(command: ProjectCommand): string {
   switch (command.type) {
     case "project.rename":
@@ -81,7 +104,8 @@ export function commandLabel(command: ProjectCommand): string {
   }
 }
 
-function diffProjects(source: Project, target: Project): AiDiffItem[] {
+/** 2つのProjectから表示用差分一覧を作る。 */
+export function diffProjects(source: Project, target: Project): AiDiffItem[] {
   const changes: AiDiffItem[] = [];
   if (source.title !== target.title || source.description !== target.description) {
     const label =
@@ -102,13 +126,7 @@ function diffProjects(source: Project, target: Project): AiDiffItem[] {
     (item) => item.name,
     changes,
   );
-  diffEntities(
-    source.story.scenes,
-    target.story.scenes,
-    "scene",
-    (item) => item.title,
-    changes,
-  );
+  diffScenes(source.story.scenes, target.story.scenes, changes);
   diffEntities(
     source.variables,
     target.variables,
@@ -127,10 +145,132 @@ function diffProjects(source: Project, target: Project): AiDiffItem[] {
   return changes;
 }
 
+function diffScenes(source: Scene[], target: Scene[], output: AiDiffItem[]): void {
+  const sourceById = new Map(source.map((scene) => [scene.id, scene]));
+  const targetById = new Map(target.map((scene) => [scene.id, scene]));
+
+  for (const scene of target) {
+    const previous = sourceById.get(scene.id);
+    if (!previous) {
+      output.push({
+        kind: "added",
+        entity: "scene",
+        id: scene.id,
+        label: scene.title,
+      });
+      continue;
+    }
+    if (JSON.stringify(previous) === JSON.stringify(scene)) continue;
+
+    if (sceneMetadataChanged(previous, scene)) {
+      output.push({
+        kind: "updated",
+        entity: "scene",
+        id: scene.id,
+        label: scene.title,
+      });
+    }
+    diffNodes(previous, scene, output);
+  }
+
+  for (const scene of source) {
+    if (!targetById.has(scene.id)) {
+      output.push({
+        kind: "deleted",
+        entity: "scene",
+        id: scene.id,
+        label: scene.title,
+      });
+    }
+  }
+}
+
+function sceneMetadataChanged(source: Scene, target: Scene): boolean {
+  return (
+    source.title !== target.title ||
+    source.backgroundAssetId !== target.backgroundAssetId ||
+    source.bgmAssetId !== target.bgmAssetId
+  );
+}
+
+function diffNodes(source: Scene, target: Scene, output: AiDiffItem[]): void {
+  const sourceById = new Map(source.nodes.map((node) => [node.id, node]));
+  const targetById = new Map(target.nodes.map((node) => [node.id, node]));
+  const sceneTitle = target.title || source.title;
+
+  for (const node of target.nodes) {
+    const previous = sourceById.get(node.id);
+    if (!previous) {
+      output.push({
+        kind: "added",
+        entity: "node",
+        id: node.id,
+        sceneId: target.id,
+        label: nodeDiffLabel(sceneTitle, node),
+      });
+    } else if (JSON.stringify(previous) !== JSON.stringify(node)) {
+      output.push({
+        kind: "updated",
+        entity: "node",
+        id: node.id,
+        sceneId: target.id,
+        label: nodeDiffLabel(sceneTitle, node),
+      });
+    }
+  }
+
+  for (const node of source.nodes) {
+    if (!targetById.has(node.id)) {
+      output.push({
+        kind: "deleted",
+        entity: "node",
+        id: node.id,
+        sceneId: source.id,
+        label: nodeDiffLabel(source.title, node),
+      });
+    }
+  }
+}
+
+/** Node差分の表示ラベルを返す。 */
+export function nodeDiffLabel(sceneTitle: string, node: StoryNode): string {
+  const typeLabel = NODE_TYPE_LABELS[node.type];
+  const summary = nodeSummary(node);
+  return summary
+    ? `${sceneTitle} · ${typeLabel} · ${summary}`
+    : `${sceneTitle} · ${typeLabel}`;
+}
+
+function nodeSummary(node: StoryNode): string {
+  switch (node.type) {
+    case "dialogue":
+    case "narration":
+      return truncateText(node.text);
+    case "choice":
+      return node.choices.map((choice) => choice.label).filter(Boolean).join(" / ") || "";
+    case "command":
+      return `${node.effects.length}件の効果`;
+    case "jump":
+      return `→ ${node.targetSceneId}`;
+    case "branch":
+      return `成立 ${node.trueSceneId} / 不成立 ${node.falseSceneId}`;
+    case "stage":
+      return node.action.type;
+    case "end":
+      return node.endingName?.trim() || "";
+  }
+}
+
+function truncateText(value: string, maxChars = 24): string {
+  const normalized = value.trim().replace(/\s+/g, " ");
+  if (normalized.length <= maxChars) return normalized;
+  return `${[...normalized].slice(0, maxChars).join("")}…`;
+}
+
 function diffEntities<T extends { id: string }>(
   source: T[],
   target: T[],
-  entity: Exclude<AiDiffEntity, "project" | "settings">,
+  entity: Exclude<AiDiffEntity, "project" | "settings" | "node" | "scene">,
   labelFor: (item: T) => string,
   output: AiDiffItem[],
 ): void {

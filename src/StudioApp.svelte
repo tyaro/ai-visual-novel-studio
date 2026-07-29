@@ -3,7 +3,9 @@
   import { onMount } from "svelte";
   import AiFallbackCard from "./lib/components/AiFallbackCard.svelte";
   import AiProposalCard from "./lib/components/AiProposalCard.svelte";
+  import AiProjectFocusPicker from "./lib/components/AiProjectFocusPicker.svelte";
   import AiSettingsModal from "./lib/components/AiSettingsModal.svelte";
+  import AiStoryBibleContextPicker from "./lib/components/AiStoryBibleContextPicker.svelte";
   import BranchExplorer from "./lib/components/BranchExplorer.svelte";
   import BuildModal from "./lib/components/BuildModal.svelte";
   import CharacterEditor from "./lib/components/CharacterEditor.svelte";
@@ -35,6 +37,19 @@
     previewAiProposal,
     type AiProposalPreview,
   } from "./lib/ai/proposal";
+  import {
+    buildSelectedStoryBibleContext,
+    createEmptyStoryBibleContextSelection,
+    isSelectedStoryBibleContextEmpty,
+    selectedStoryBibleContextHasSensitiveFields,
+    type StoryBibleContextSelection,
+  } from "./lib/ai/story-bible-context";
+  import {
+    buildFocusedProject,
+    createEmptyProjectFocusSelection,
+    isProjectFocusSelectionEmpty,
+    type ProjectFocusSelection,
+  } from "./lib/ai/project-focus";
   import {
     DEFAULT_AI_PROVIDER,
     type AiProposal,
@@ -148,6 +163,10 @@
   let pendingProposalMessageId: string | null = null;
   let assistantMode: "guide" | "ai" = "guide";
   let guidedWorkflowSession: GuidedWorkflowSession | null = null;
+  let storyBibleContextSelection: StoryBibleContextSelection =
+    createEmptyStoryBibleContextSelection();
+  let projectFocusSelection: ProjectFocusSelection =
+    createEmptyProjectFocusSelection();
   let chatHistoryBusy = false;
   let chatSaveChain: Promise<void> = Promise.resolve();
   let showAiSettings = false;
@@ -629,6 +648,35 @@
     }
     const prompt = draft.trim();
     if (!prompt || aiBusy || chatHistoryBusy) return;
+
+    const contextResult = buildSelectedStoryBibleContext(
+      storyBible,
+      storyBibleContextSelection,
+    );
+    if (!contextResult.ok) {
+      aiInlineError = contextResult.error.message;
+      notify(contextResult.error.message, "error");
+      return;
+    }
+    const focusResult = buildFocusedProject(project, projectFocusSelection);
+    if (!focusResult.ok) {
+      aiInlineError = focusResult.error.message;
+      notify(focusResult.error.message, "error");
+      return;
+    }
+    const storyBibleContext = isSelectedStoryBibleContextEmpty(contextResult.context)
+      ? undefined
+      : contextResult.context;
+    if (
+      storyBibleContext &&
+      selectedStoryBibleContextHasSensitiveFields(storyBibleContext) &&
+      !window.confirm(
+        "選択した設定資料に秘密または伏線が含まれています。外部AI Providerへ送信してよいですか？",
+      )
+    ) {
+      return;
+    }
+
     const conversation = buildAiConversationContext(messages);
     if (pendingProposalMessageId) {
       settlePendingProposal("変更案 · 新しい依頼により破棄");
@@ -643,6 +691,12 @@
       prompt,
       conversation,
       project: structuredClone(project),
+      storyBibleContext: storyBibleContext
+        ? structuredClone(storyBibleContext)
+        : undefined,
+      projectFocus: isProjectFocusSelectionEmpty(projectFocusSelection)
+        ? undefined
+        : structuredClone(projectFocusSelection),
     });
   }
 
@@ -1407,7 +1461,11 @@
     pendingProposalMessageId = null;
     aiFailureRecovery = null;
     guidedWorkflowSession = null;
-    if (resetAssistantMode) assistantMode = "guide";
+    if (resetAssistantMode) {
+      assistantMode = "guide";
+      storyBibleContextSelection = createEmptyStoryBibleContextSelection();
+      projectFocusSelection = createEmptyProjectFocusSelection();
+    }
     if (resetAssistantMode || hadGuidedWorkflow) draft = "";
   }
 
@@ -1809,6 +1867,17 @@
                   <button type="button" onclick={() => (draft = "次のシーンを考えて")}>次のシーンを相談</button>
                   <button type="button" onclick={openInspector}>矛盾・不足を検査</button>
                 </div>
+                <AiProjectFocusPicker
+                  {project}
+                  selection={projectFocusSelection}
+                  onchange={(next) => (projectFocusSelection = next)}
+                />
+                <AiStoryBibleContextPicker
+                  {project}
+                  bible={storyBible}
+                  selection={storyBibleContextSelection}
+                  onchange={(next) => (storyBibleContextSelection = next)}
+                />
               {/if}
               <div class="composer">
                 <textarea

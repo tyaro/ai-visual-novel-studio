@@ -102,5 +102,7 @@
 - [x] 複数立ち絵、立ち位置、表情変更、表示・退場
 - [x] フェード、待機、Auto / Skip連携
 - [x] Runtime Save version 2での演出状態復元
-- [ ] Story Bibleの選択的AIコンテキスト
-- [ ] Node単位AI差分と長編向け固定ガイド
+- [x] Story Bibleの選択的AIコンテキスト（M13B-1）
+- [x] 長編向け選択的Projectコンテキスト（M13B-2）
+- [x] Node単位AI差分（M13B-3）
+- [x] 長編向け固定制作ガイド追加（M13B-4）

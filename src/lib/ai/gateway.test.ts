@@ -63,7 +63,57 @@ describe("BrowserAiGateway", () => {
     });
   });
 
-  it("rejects asset commands and malformed envelopes at the trust boundary", () => {
+    it("accepts storyBibleContext without changing demo proposal logic", async () => {
+      const gateway = new BrowserAiGateway();
+      const proposal = await gateway.generateProposal({
+        provider: { type: "openai", model: "gpt-5.6-sol" },
+        prompt: "主人公を『奏』にして",
+        conversation: [],
+        project: structuredClone(sampleProject),
+        storyBibleContext: {
+          entries: [
+            {
+              id: "entry-world",
+              category: "world",
+              name: "学園",
+              summary: "舞台",
+              details: "",
+              tags: [],
+            },
+          ],
+          characterNotes: [],
+          sceneNotes: [],
+        },
+      });
+
+      expect(proposal.provider).toBe("browser-demo");
+      expect(proposal.commands[0]).toMatchObject({
+        type: "character.upsert",
+        payload: { name: "奏" },
+      });
+    });
+
+    it("accepts projectFocus without changing demo proposal logic", async () => {
+      const gateway = new BrowserAiGateway();
+      const proposal = await gateway.generateProposal({
+        provider: { type: "openai", model: "gpt-5.6-sol" },
+        prompt: "主人公を『奏』にして",
+        conversation: [],
+        project: structuredClone(sampleProject),
+        projectFocus: {
+          sceneIds: ["scene-prologue"],
+          characterIds: [],
+        },
+      });
+
+      expect(proposal.provider).toBe("browser-demo");
+      expect(proposal.commands[0]).toMatchObject({
+        type: "character.upsert",
+        payload: { name: "奏" },
+      });
+    });
+
+    it("rejects asset commands and malformed envelopes at the trust boundary", () => {
     expect(() =>
       assertAiProposal({
         provider: "guided-workflow",

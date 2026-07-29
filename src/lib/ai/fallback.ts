@@ -52,6 +52,8 @@ const PROTAGONIST_INTENT =
   /主人公|主役|プレイヤーキャラクター|player\s*character/i;
 const OPENING_SCENE_INTENT =
   /開始シーン|冒頭|導入|オープニング|プロローグ|最初の(?:シーン|場面)|opening/i;
+const SUB_CHARACTER_INTENT =
+  /サブキャラ|サポートキャラ|登場人物|ヒロイン|ライバル|仲間|脇役|サイドキャラ|supporting\s*character|side\s*character/i;
 
 export function createAiFailureRecovery(
   request: GenerateAiProposalRequest,
@@ -107,6 +109,13 @@ export function recommendAiFallbackWorkflow(
       workflowId: "openingScene",
       message:
         "依頼に物語の開始・冒頭づくりが含まれているため、3つの質問で開始シーンを組み立てる固定ガイドへ引き継げます。",
+    };
+  }
+  if (SUB_CHARACTER_INTENT.test(prompt)) {
+    return {
+      workflowId: "subCharacter",
+      message:
+        "依頼にサブキャラクター追加が含まれているため、3つの質問でキャラクターを組み立てる固定ガイドへ引き継げます。",
     };
   }
   return recommendGuidedWorkflow(project);
