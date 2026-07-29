@@ -252,6 +252,7 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
 
 - [x] M14D-1A: Asset Libraryの表示、絞り込み、表示名draftをComponentへ分離する。
 - [x] M14D-1B: Draft Guardのactive／pending／busy状態と解決処理を明示的なcoordinatorへ分離する。
+- [x] M14D-1C: 上部ツールバーの表示と保存状態label判定をComponent／純粋関数へ分離する。
 
 分割候補:
 

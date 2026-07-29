@@ -20,6 +20,7 @@
   import RuntimePreview from "./lib/components/RuntimePreview.svelte";
   import StoryEditor from "./lib/components/StoryEditor.svelte";
   import StoryBibleEditor from "./lib/components/StoryBibleEditor.svelte";
+  import StudioToolbar from "./lib/components/StudioToolbar.svelte";
   import VariableEditor from "./lib/components/VariableEditor.svelte";
   import WorkspaceViewControls from "./lib/components/WorkspaceViewControls.svelte";
   import {
@@ -126,6 +127,10 @@
     ProjectSearchResult,
     ProjectSearchTarget,
   } from "./lib/search/project-search";
+  import type {
+    StudioAutosaveState,
+    StudioBusyAction,
+  } from "./lib/studio/studio-toolbar";
   import type { WorkspaceViewMode } from "./lib/workspace/layout";
 
   const gateway = createProjectGateway();
@@ -136,10 +141,10 @@
   let project: Project = structuredClone(sampleProject);
   let session: ProjectSession | null = null;
   let isDirty = false;
-  let autosaveState: "idle" | "pending" | "saving" | "saved" | "error" = "idle";
+  let autosaveState: StudioAutosaveState = "idle";
   let lastAutosavedAt = "";
   let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
-  let busyAction: "create" | "open" | "save" | "recover" | "import" | null = null;
+  let busyAction: StudioBusyAction = null;
   let notification = "";
   let notificationKind: "success" | "error" = "success";
   let notificationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -207,13 +212,6 @@
   let assetsCollapsed = false;
   let messages: ChatMessage[] = [createConversationGreeting()];
 
-  $: saveStateLabel = getSaveStateLabel(
-    busyAction,
-    autosaveState,
-    isDirty,
-    session !== null,
-    gateway.native,
-  );
   $: inspectionFindings = inspectWithRevision(project, inspectionRevision);
   $: buildReadiness = assessBuildReadiness(project);
   $: buildWarningSignature = makeBuildWarningSignature(
@@ -1536,23 +1534,6 @@
     notificationTimer = setTimeout(() => (notification = ""), 4200);
   }
 
-  function getSaveStateLabel(
-    action: typeof busyAction,
-    autosave: typeof autosaveState,
-    dirty: boolean,
-    hasSession: boolean,
-    native: boolean,
-  ): string {
-    if (action === "save") return "保存中…";
-    if (autosave === "saving") return "自動保存中…";
-    if (autosave === "pending") return "自動保存待ち";
-    if (autosave === "saved") return "自動保存済み";
-    if (autosave === "error") return "自動保存エラー";
-    if (dirty) return "未保存";
-    if (hasSession) return "保存済み";
-    return native ? "未保存のサンプル" : "サンプル表示中";
-  }
-
   function loadAiConfig(): AiProviderConfig {
     try {
       const raw = localStorage.getItem("ai-visual-novel-studio.ai-provider");
@@ -1658,68 +1639,24 @@
 </svelte:head>
 
 <div class="studio-shell">
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true"><span></span></div>
-      <div>
-        <p class="eyebrow">AI VISUAL NOVEL STUDIO</p>
-        <h1>{project.title}</h1>
-        <span
-          class:demo={studioCapabilities.surface === "browser-demo"}
-          class="surface-badge"
-          title={studioCapabilities.surfaceDescription}
-        >{studioCapabilities.surfaceLabel}</span>
-        {#if session}<span class="project-path" title={session.rootPath}>{session.rootPath}</span>{/if}
-      </div>
-    </div>
-
-    <div class="project-actions">
-      <span class:dirty={isDirty} class:error={autosaveState === "error"} class="save-state"><i></i> {saveStateLabel}</span>
-      <button
-        class="project-search-button"
-        type="button"
-        onclick={openProjectSearch}
-        title="プロジェクト横断検索 (Ctrl+K)"
-      ><span aria-hidden="true">⌕</span> 検索 <kbd>Ctrl K</kbd></button>
-      <div class="history-actions" aria-label="編集履歴">
-        <button
-          type="button"
-          onclick={undoLastEdit}
-          disabled={!undoHistoryEntry || busyAction !== null || buildBusy}
-          title={undoHistoryEntry
-            ? `元に戻す: ${undoHistoryEntry.label} (Ctrl+Z)`
-            : "元に戻せる編集はありません"}
-          aria-label="元に戻す"
-        ><span aria-hidden="true">↶</span> Undo</button>
-        <button
-          type="button"
-          onclick={redoLastEdit}
-          disabled={!redoHistoryEntry || busyAction !== null || buildBusy}
-          title={redoHistoryEntry
-            ? `やり直す: ${redoHistoryEntry.label} (Ctrl+Y / Ctrl+Shift+Z)`
-            : "やり直せる編集はありません"}
-          aria-label="やり直す"
-        ><span aria-hidden="true">↷</span> Redo</button>
-      </div>
-      <div class="file-actions">
-        <button class="button ghost" type="button" onclick={openNewProjectModal} disabled={busyAction !== null}>新規</button>
-        <button class="button ghost" type="button" onclick={openExistingProject} disabled={busyAction !== null}>開く</button>
-        <button class="button save-button" type="button" onclick={saveCurrentProject} disabled={busyAction !== null && busyAction !== "save"}>保存 <span>Ctrl+S</span></button>
-      </div>
-      <button
-        class="button primary build-button"
-        type="button"
-        onclick={openBuildModal}
-        disabled={busyAction !== null || buildBusy}
-        aria-label={studioCapabilities.windowsBuildAvailable
-          ? "Build"
-          : "Build（デスクトップ版）"}
-        title={studioCapabilities.windowsBuildAvailable
-          ? "Windows向け作品フォルダを生成"
-          : "Windows Buildはデスクトップ版で利用できます"}
-      >Build{#if !studioCapabilities.windowsBuildAvailable}<span>Desktop</span>{/if}</button>
-    </div>
-  </header>
+  <StudioToolbar
+    projectTitle={project.title}
+    projectRootPath={session?.rootPath ?? null}
+    capabilities={studioCapabilities}
+    {busyAction}
+    {autosaveState}
+    {isDirty}
+    {buildBusy}
+    undoLabel={undoHistoryEntry?.label ?? null}
+    redoLabel={redoHistoryEntry?.label ?? null}
+    onsearch={openProjectSearch}
+    onundo={undoLastEdit}
+    onredo={redoLastEdit}
+    onnewproject={openNewProjectModal}
+    onopenproject={openExistingProject}
+    onsave={() => void saveCurrentProject()}
+    onbuild={openBuildModal}
+  />
 
   {#if session?.recovery}
     <RecoveryBanner

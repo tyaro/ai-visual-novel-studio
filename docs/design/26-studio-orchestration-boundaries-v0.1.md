@@ -60,6 +60,12 @@ M14D-1A後の再監査では、Project session分割がautosave、Story Bible、
 
 これを`lib/editor/draft-transition-coordinator.ts`へSvelte readable storeとして分離する。
 
+### M14D-1C Studio Toolbar
+
+M14D-1B後の`StudioApp`には、Project titleと保存状態、検索、Undo／Redo、Project作成／読込／保存、Buildを表示する上部ツールバーが残っている。この領域は多数の操作を入口として持つが、Projectや履歴を変更する必要はなく、親のcallbackを呼ぶ表示境界として分離できる。
+
+Project sessionと保存・復旧の状態機械はautosave、Story Bible、Chat履歴、Buildへまたがるため、M14D-1Cでは移動しない。上部ツールバーの分離に限定し、保存とRuntime Previewの継続性を維持する。
+
 ## 4. Asset Library Component境界
 
 `AssetLibrary.svelte`は次を受け取る。
@@ -203,3 +209,53 @@ M14D-1B受け入れ条件:
 - 既存のmode変更、Project置換、検索結果遷移、window closeが同じ`request`を使う。
 - Apply、Apply失敗、Discard、Stay、重複request、proceed失敗へunit testがある。
 - 実画面でdraft保持、Apply移動、Discard移動、Escape stayを確認できる。
+
+## 11. Studio Toolbar境界
+
+`StudioToolbar.svelte`は次を受け取る。
+
+```ts
+projectTitle: string;
+projectRootPath: string | null;
+capabilities: StudioCapabilities;
+busyAction: StudioBusyAction;
+autosaveState: StudioAutosaveState;
+isDirty: boolean;
+buildBusy: boolean;
+undoLabel: string | null;
+redoLabel: string | null;
+onsearch(): void;
+onundo(): void;
+onredo(): void;
+onnewproject(): void;
+onopenproject(): void;
+onsave(): void;
+onbuild(): void;
+```
+
+Componentが担当する表示:
+
+- 製品brand、Project title、Desktop／Browser Demo badge、Project path
+- 保存状態labelとdirty／error表示
+- Project横断検索button
+- Undo／Redoの可否と操作対象label
+- 新規、開く、保存、Buildの可否と能力説明
+
+親`StudioApp`に残す責務:
+
+- Draft Guardを通した画面遷移
+- Project作成、読込、保存、BuildのGateway呼出し
+- Undo／Redoの履歴適用
+- Project、Story Bible、Runtime continuityの状態更新
+
+保存状態labelは`lib/studio/studio-toolbar.ts`の純粋関数へ移し、保存中、自動保存中／待ち／完了／失敗、未保存、保存済み、サンプル表示をunit testで固定する。
+
+M14D-1C受け入れ条件:
+
+- 上部ツールバーmarkupと保存状態表示判定が`StudioApp`から除かれる。
+- ComponentからProject、履歴、Gatewayを直接変更しない。
+- 検索、Undo／Redo、新規、開く、保存、Buildが既存callbackを使う。
+- Desktop／Browser Demoの能力差とdisabled条件が変わらない。
+- 保存操作でRuntime Previewがリセットされない既存契約を維持する。
+- 保存状態labelの全分岐にunit testがある。
+- 実画面で検索、Undo／Redo、保存、Browser DemoのBuild案内を確認できる。
