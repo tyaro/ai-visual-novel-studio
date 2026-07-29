@@ -60,12 +60,15 @@ StudioApp
   └─ AssistantWorkspace
        ├─ AssistantSessionCoordinator
        │    ├─ transient state
+       │    └─ atomic state operations
+       ├─ AssistantLifecycleCoordinator
        │    ├─ guided workflow
+       │    ├─ AI request / retry / fallback
        │    └─ proposal lifecycle
        ├─ ChatHistoryCoordinator
        │    └─ load / ordered save / clear
-       └─ AI request lifecycle
-            └─ AiGateway.generateProposal
+       └─ AssistantWorkspace
+            └─ display / input / actions
 ```
 
 `AssistantWorkspace`と各Coordinatorは実Projectを直接確定しない。Apply時は次の値を親へ返す。
@@ -192,12 +195,108 @@ AI要求は次の2段階に分ける。
 
 ### 8.2 Request実行
 
+- `beginAiRequest`でuser message、draft clear、busy、request世代を同期的に確定する。
+- 呼出元は`beginAiRequest`が返す履歴snapshotを保存queueへ投入してから実行へ進む。
 - AI Gatewayを1回だけ呼ぶ。
 - 成功時は既存`previewAiProposal`へ渡す。
 - 0差分回答は直ちに履歴へ保存可能なmessageとする。
 - 差分あり回答はpending proposalとして保持し、確定まで保存しない。
 - 失敗時は既存`createAiFailureRecovery`でrequest snapshotを保持する。
 - retryは現在のProvider configだけを差し替え、user messageを追加しない。
+- Project編集、Undo／Redo、Project切替、会話resetはrequest世代を進め、実行中requestを無効化する。
+- AI応答完了時にrequest世代が一致しなければ、proposal、failure、notification、messageを現在Sessionへ反映しない。
+
+### 8.3 Assistant Lifecycle Coordinator
+
+対象fileは`lib/assistant/assistant-lifecycle.ts`とする。Coordinatorは既存`AssistantSessionCoordinator`をatomic state操作として利用し、AI Gatewayだけを実行依存として受け取る。
+
+```ts
+interface PreparedAssistantRequest {
+  kind: "new" | "retry";
+  request: GenerateAiProposalRequest;
+  requiresSensitiveConfirmation: boolean;
+}
+
+interface BegunAssistantRequest {
+  requestId: number;
+  generation: number;
+  request: GenerateAiProposalRequest;
+  historyMessages?: ChatMessage[];
+}
+
+interface ApplyAssistantProposal {
+  label: string;
+  nextProject: Project;
+  notification: string;
+}
+
+interface AssistantLifecycleCoordinator {
+  setMode(mode: AssistantMode): AssistantLifecycleUpdate;
+  beginGuidedWorkflow(
+    workflowId: GuidedWorkflowId,
+    project: Project,
+    recommendation?: string,
+  ): AssistantLifecycleUpdate;
+  beginRecommendedWorkflow(project: Project): AssistantLifecycleUpdate;
+  submitGuidedAnswer(project: Project): AssistantLifecycleUpdate;
+  prepareAiRequest(input: AssistantRequestInput): PrepareAssistantRequestResult;
+  beginAiRequest(
+    prepared: PreparedAssistantRequest,
+  ): BegunAssistantRequest | null;
+  executeAiRequest(
+    begun: BegunAssistantRequest,
+  ): Promise<AssistantAiExecutionResult>;
+  prepareRetry(provider: AiProviderConfig): PreparedAssistantRequest | null;
+  continueOffline(project: Project): AssistantLifecycleUpdate;
+  dismissFailure(): void;
+  prepareProposalApply(): ApplyAssistantProposal | null;
+  confirmProposalApplied(): AssistantLifecycleUpdate;
+  discardProposal(label?: string): AssistantLifecycleUpdate;
+  invalidate(resetMode?: boolean): void;
+}
+```
+
+`AssistantLifecycleUpdate`は、呼出元が保存すべき確定済み`historyMessages`と、必要な場合だけ正規化可能なerrorを返す。Coordinatorは禁止:
+
+- `applyProjectTransition`またはProject Gatewayの呼出
+- notification、confirmation、localStorage操作
+- Chat History Gatewayの呼出
+- API資格情報の保存
+
+親`StudioApp`に残すもの:
+
+- sensitive contextの`window.confirm`
+- `historyMessages`のChat History Coordinatorへの投入
+- error／success notification
+- `ApplyAssistantProposal`を既存`applyProjectTransition(..., true)`へ渡す処理
+- AI設定modalと資格情報操作
+
+### 8.4 履歴確定規則
+
+| 操作 | 保存するsnapshot |
+| --- | --- |
+| 固定ガイド開始／次の質問 | userとassistant promptを含む最新messages |
+| 固定ガイド最終回答・差分あり | 最終user回答まで。pending proposal messageは除外 |
+| 固定ガイド／AIの0差分回答 | assistant回答まで含む最新messages |
+| 新規AI要求開始 | pending proposalの破棄確定と新規user messageまで |
+| AI retry | 新規保存なし |
+| AI失敗 | 送信済みuser messageは維持し、failure recovery自体は保存しない |
+| proposal Apply／Discard | command label確定後の最新messages |
+| offline fallback | 切替案内または開始した固定ガイドpromptまで |
+
+pending proposal messageが`AssistantSessionState.messages`に表示されていても、Apply／Discard前は`historyMessages`へ含めない。
+
+### 8.5 Request無効化
+
+Coordinatorは単調増加する`generation`と`requestId`を内部に保持する。
+
+1. `beginAiRequest`は現在generationと新しいrequestIdをtokenへ固定する。
+2. `invalidate`はgenerationを増やし、active requestを破棄し、`aiBusy`を解除する。
+3. `executeAiRequest`は成功／失敗のどちらでもtokenとactive requestを再検証する。
+4. 不一致は`stale`結果として返し、現在Sessionを変更しない。
+5. `aiBusy`またはChat History reset中は新規begin／retryを受け付けない。
+
+これにより、AI応答待ちのProject編集、Undo／Redo、Project切替、会話reset後に古いproposalまたはfailureが復活しない。
 
 ## 9. 段階的実装
 
@@ -366,7 +465,9 @@ refactor: isolate assistant history persistence
 
 対象:
 
-- Assistant Session Coordinatorのrequest／proposal操作
+- `lib/assistant/assistant-lifecycle.ts`
+- `lib/assistant/assistant-lifecycle.test.ts`
+- Assistant Session Coordinatorのatomic state操作
 - `StudioApp.svelte`の固定ガイド、AI要求、fallback関数
 
 実施:
@@ -375,6 +476,21 @@ refactor: isolate assistant history persistence
 - request準備とAI Gateway実行を明示的な操作へ分ける。
 - proposal preview、failure、retry、fallbackをCoordinatorへ移す。
 - Apply時は`ApplyAssistantProposal`を親へ返すだけにする。
+
+受け入れ条件:
+
+- 固定ガイド開始からproposal生成までProjectを変更しない。
+- 最終回答で差分ありproposalを表示しても、Apply前の会話履歴へproposal messageを保存しない。
+- AI requestはProject、Provider、会話、選択contextをbegin前にcloneする。
+- sensitive confirmation拒否時はdraft、message、pending proposal、failure、busy、Projectを変更しない。
+- 新規要求開始時だけuser messageを1件追加し、retryでは追加しない。
+- 0差分回答は直ちに会話履歴へ確定し、差分あり回答はApply／Discardまで未確定とする。
+- AI失敗時はProjectを変更せず、request snapshotをfailure recoveryへ保持する。
+- offline fallbackはProjectを変更せず、固定ガイドまたは制作ガイドhomeへ移る。
+- AI応答待ちのProject編集／Undo／Redo／Project切替／会話reset後に、古い応答を現在Sessionへ反映しない。
+- busy中の多重送信と多重retryを受け付けない。
+- proposal Applyだけが親の既存`applyProjectTransition(..., true)`へ到達する。
+- Project Command、AI Gateway interface、Chat History形式、Runtime保存を変更しない。
 
 テスト:
 
@@ -387,11 +503,22 @@ refactor: isolate assistant history persistence
 - Project編集後の古いrequest破棄
 - 多重送信防止
 
+停止条件:
+
+- 新しいProject CommandまたはGateway APIが必要になった場合。
+- proposal Applyを親`StudioApp`に維持できない場合。
+- Chat History、Project JSON、Story Bible、Runtime Saveの形式変更が必要になった場合。
+- RustまたはProject Schema変更が必要になった場合。
+
 セーブポイント:
 
 ```text
-refactor: isolate assistant request lifecycle
+docs: detail assistant request lifecycle
+refactor: centralize assistant request lifecycle
+refactor: integrate assistant request lifecycle
 ```
+
+3コミットをsquashせず、設計、単体ロジック、UI統合のrollback単位として維持する。
 
 ### M14D-1E5 統合検証
 

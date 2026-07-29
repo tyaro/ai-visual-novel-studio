@@ -259,6 +259,9 @@ M0〜M13で完成した制作、AI支援、Runtime、Windows配布の機能を�
 - [x] M14D-1E2: 制作アシスト画面を表示Componentへ分離する。
 - [x] M14D-1E3: 会話履歴のload／ordered save／resetをCoordinatorへ分離する。
 - [ ] M14D-1E4: 固定ガイド、AI要求、提案、fallback lifecycleをCoordinatorへ分離する。
+  - [x] E4a: request世代、履歴確定点、Apply境界、停止条件を詳細設計する。
+  - [ ] E4b: Assistant Lifecycle Coordinatorと単体テストを実装する。
+  - [ ] E4c: StudioAppへ統合し、利用者フローを回帰検証する。
 - [ ] M14D-1E5: 利用者フローと保存時Runtime continuityを統合検証する。
 
 分割候補:
